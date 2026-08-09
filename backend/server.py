@@ -31,8 +31,16 @@ UPLOADS_DIR.mkdir(exist_ok=True)
 # Create the main app without a prefix
 app = FastAPI()
 
+@app.get("/health")
+async def health_check():
+    return {"status": "ok"}
+
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
+
+@api_router.get("/health")
+async def api_health_check():
+    return {"status": "ok"}
 
 # Configure logging
 logging.basicConfig(
@@ -306,7 +314,7 @@ async def root():
 
 # ------------ Admin Auth (Simple) ------------
 
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "aero2024admin")
+ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]  # Required from environment - no default fallback
 
 class AdminLogin(BaseModel):
     password: str

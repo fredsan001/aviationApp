@@ -78,9 +78,9 @@ agenthub/agents/youtube/db
 
 # Mobile development
 android-sdk/ 
-.env
-.env.*
-*.env
 credentials.json
 *.key
 .credentials
+
+# Local test credentials (do not deploy)
+memory/test_credentials.md
