@@ -1,0 +1,31 @@
+{
+  "summary": "Regression test for deployment-readiness fixes (strict ADMIN_PASSWORD env + new health endpoints). All 8 backend tests passed (100%). Backend starts cleanly with no crash; /api/health and /health return {status: ok}; admin login works with correct password and returns 401 on wrong; AEROREVIEW demo code bypass still works on multiple device_ids; core endpoints (categories, videos) return 200 lists.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_deployment_regression.py",
+    "/app/test_reports/pytest/iteration_3_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "backend/server.py:317 uses os.environ['ADMIN_PASSWORD'] (strict, no fallback) - correct for production. Verified backend starts because /app/backend/.env has ADMIN_PASSWORD set. If .env key is ever removed in deployment, backend will crash on import - ensure deploy pipeline provides ADMIN_PASSWORD env var.",
+    "Root GET /health is defined on the FastAPI app (no /api prefix). Confirmed reachable on localhost:8001 but NOT via public ingress (which only routes /api/*). This is expected per problem statement; K8s liveness probes must hit it internally."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_deployment_regression.py (new)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "skipped"},
+  "seed_data_creation": "None. Used pre-existing AEROREVIEW demo code.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 3 regression only. Test file /app/backend/tests/test_deployment_regression.py can be reused for future deployment-readiness verifications. Full feature coverage from iterations 1 & 2 still applies (privacy/support pages, account deletion, expo-av migration, demo code bypass, device lock).",
+  "rca_of_issue": "N/A - No issues found. All 5 requested regression checks pass."
+}
