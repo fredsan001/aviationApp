@@ -15,7 +15,8 @@
           "audio"
         ],
         "NSMicrophoneUsageDescription": "Se requiere acceso al micrófono para practicar comunicaciones ATC"
-      }
+      },
+      "bundleIdentifier": "app.emergent.skycommapp67d20674"
     },
     "android": {
       "adaptiveIcon": {
@@ -26,7 +27,8 @@
       "permissions": [
         "RECORD_AUDIO",
         "FOREGROUND_SERVICE"
-      ]
+      ],
+      "package": "com.emergent.skycommapp.iegpjy"
     },
     "web": {
       "bundler": "metro",
