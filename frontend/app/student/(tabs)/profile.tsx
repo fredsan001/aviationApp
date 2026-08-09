@@ -48,28 +48,26 @@ export default function ProfileScreen() {
     }
   };
 
+  const performLogout = async () => {
+    await clearSavedAccessCode();
+    logout();
+    if (Platform.OS === 'web') {
+      window.location.href = '/';
+    } else {
+      router.replace('/');
+    }
+  };
+
   const handleLogout = () => {
-    Alert.alert(
-      'Cerrar Sesión',
-      '¿Estás seguro que deseas cerrar sesión? Se eliminará tu código guardado.',
-      [
+    const message = '¿Estás seguro que deseas cerrar sesión? Se eliminará tu código guardado.';
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) performLogout();
+    } else {
+      Alert.alert('Cerrar Sesión', message, [
         { text: 'Cancelar', style: 'cancel' },
-        { 
-          text: 'Cerrar Sesión', 
-          style: 'destructive',
-          onPress: async () => {
-            // Clear saved access code
-            await clearSavedAccessCode();
-            logout();
-            if (Platform.OS === 'web') {
-              window.location.href = '/';
-            } else {
-              router.replace('/');
-            }
-          }
-        },
-      ]
-    );
+        { text: 'Cerrar Sesión', style: 'destructive', onPress: performLogout },
+      ]);
+    }
   };
 
   const showHelp = () => {
