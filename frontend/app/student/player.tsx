@@ -359,12 +359,10 @@ export default function VideoPlayer() {
         video.playbackRate = rate;
       }
     } else {
-      if (expoVideoRef.current) {
-        try {
-          await expoVideoRef.current.setRateAsync(rate, true);
-        } catch (e) {
-          console.error('Rate error:', e);
-        }
+      try {
+        videoPlayer.playbackRate = rate;
+      } catch (e) {
+        console.error('Rate error:', e);
       }
     }
     setPlaybackRate(rate);

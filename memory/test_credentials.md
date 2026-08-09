@@ -9,6 +9,10 @@
 - Access code: `TESTSTU1` (client name: "Test Student")
 - Note: codes are device-locked. If "device blocked" appears, release device from admin panel (Códigos) or create a new code via POST /api/access-codes.
 
+## Apple Review Demo Code
+- Access code: `AEROREVIEW` (client name: "Apple Review Demo")
+- Has `is_demo: true` → NOT device-locked, works on any device simultaneously. For Apple reviewers and testing.
+
 ## Key new endpoints (June 2026)
 - `GET /api/privacy-policy` — public privacy policy HTML
 - `GET /api/support` — public support page HTML

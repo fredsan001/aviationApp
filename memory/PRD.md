@@ -28,13 +28,15 @@ App móvil Expo/React Native para aprender inglés aeronáutico y comunicaciones
 - ✅ `ITSAppUsesNonExemptEncryption: false` en app.json (solo HTTPS).
 - ✅ Quitado toggle de notificaciones no funcional del Perfil (riesgo de review).
 - ✅ Logout con confirmación funcional también en web.
+- ✅ **Migración completa expo-av → expo-audio + expo-video** (expo-av desinstalado): index.tsx (IntroVideoView), player.tsx (useVideoPlayer + listeners, background playback), review.tsx (ReviewVideoItem), practice.tsx (useAudioRecorder x2, createAudioPlayer con base64 data URI). app.json: plugin expo-video con supportsBackgroundPlayback, plugin expo-audio con microphonePermission.
+- ✅ **Código demo para Apple reviewer**: `AEROREVIEW` con `is_demo: true` — sin bloqueo de dispositivo (bypass en verify_access_code).
+- ✅ Documento de envío listo para copiar/pegar: `/app/memory/app_store_submission.md` (descripción, keywords, notas de review, App Privacy, age rating, checklist).
 
 ## Pendiente (usuario / próximas sesiones)
 - ⚠️ **URL de backend de producción**: `EXPO_PUBLIC_BACKEND_URL` apunta a la URL preview. Antes del build final para App Store, el usuario debe publicar (botón Publish) y el build debe apuntar a la URL de producción persistente.
 - Usuario debe: subir screenshots, completar App Privacy questionnaire, clasificación por edades, URLs de privacidad (`{prod}/api/privacy-policy`) y soporte (`{prod}/api/support`) en App Store Connect, credenciales de review (código de acceso demo).
-- P1: validación en build nativo real (audio background, micrófono, video, device-lock).
+- P1: validación en build nativo real (audio background, micrófono con expo-audio, video con expo-video, device-lock). La migración expo-av→expo-audio/video NO puede validarse completamente en web/Expo Go; requiere development/production build.
 - P3: refactor server.py y practice.tsx (archivos gigantes).
-- Nota: `expo-av` está deprecado (SDK 54 lo elimina) — migrar a expo-audio/expo-video en el futuro; no bloquea el review actual.
 
 ## Credenciales de prueba
 Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU1).
