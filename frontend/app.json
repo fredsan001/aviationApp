@@ -47,15 +47,22 @@
           "backgroundColor": "#000"
         }
       ],
-      "expo-video",
       [
-        "expo-av",
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": true,
+          "supportsPictureInPicture": false
+        }
+      ],
+      [
+        "expo-audio",
         {
           "microphonePermission": "Se requiere acceso al micrófono para practicar comunicaciones ATC"
         }
       ],
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true

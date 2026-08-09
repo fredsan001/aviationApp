@@ -18,9 +18,30 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useAppStore } from '../src/store/appStore';
 import { apiService } from '../src/utils/api';
-import { Video as ExpoVideo, ResizeMode } from 'expo-av';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Application from 'expo-application';
 import * as SecureStore from 'expo-secure-store';
+
+const IntroVideoView = ({ uri, shouldPlay }: { uri: string; shouldPlay: boolean }) => {
+  const player = useVideoPlayer(uri);
+
+  useEffect(() => {
+    if (shouldPlay) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [shouldPlay, player]);
+
+  return (
+    <VideoView
+      player={player}
+      style={styles.introVideoPlayer}
+      nativeControls
+      contentFit="contain"
+    />
+  );
+};
 
 // Generate or retrieve a persistent device ID
 async function getDeviceId(): Promise<string> {
@@ -405,13 +426,9 @@ export default function HomeScreen() {
             </View>
             {introVideo && (
               <View style={styles.introVideoContainer}>
-                <ExpoVideo
-                  source={{ uri: `${process.env.EXPO_PUBLIC_BACKEND_URL}/api/videos/${introVideo.id}/stream` }}
-                  style={styles.introVideoPlayer}
-                  useNativeControls
-                  resizeMode={ResizeMode.CONTAIN}
+                <IntroVideoView
+                  uri={`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/videos/${introVideo.id}/stream`}
                   shouldPlay={showIntroModal}
-                  isLooping={false}
                 />
                 <Text style={styles.introVideoTitle}>{introVideo.title}</Text>
               </View>

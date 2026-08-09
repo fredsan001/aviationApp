@@ -13,7 +13,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, router } from 'expo-router';
-import { Audio, Video as ExpoVideo, ResizeMode, AVPlaybackStatus } from 'expo-av';
+import { VideoView, useVideoPlayer } from 'expo-video';
+import { setAudioModeAsync } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
 import { Video, Subtitle } from '../../src/types';
@@ -98,7 +99,6 @@ const WebVideoPlayer = ({
 
 export default function VideoPlayer() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const expoVideoRef = useRef<ExpoVideo>(null);
   const webVideoRef = useRef<HTMLVideoElement>(null);
   
   const [video, setVideo] = useState<Video | null>(null);
@@ -127,26 +127,33 @@ export default function VideoPlayer() {
   const { accessCode } = useAppStore();
   const isWeb = Platform.OS === 'web';
 
+  const autoRepeatRef = useRef(autoRepeat);
+  autoRepeatRef.current = autoRepeat;
+
+  // Native video player (expo-video)
+  const nativeVideoUrl = !isWeb && id ? apiService.getVideoStreamUrl(id) : null;
+  const videoPlayer = useVideoPlayer(nativeVideoUrl, (p) => {
+    p.timeUpdateEventInterval = 0.25;
+    p.staysActiveInBackground = true;
+  });
+
   // Setup audio mode for mobile - enable background playback
   useEffect(() => {
     if (!isWeb) {
-      Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: true,  // Enable background audio
-        shouldDuckAndroid: true,
-        playThroughEarpieceAndroid: false,
+      setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,  // Enable background audio
       });
     }
     
     // Cleanup on unmount
     return () => {
       if (!isWeb) {
-        Audio.setAudioModeAsync({
-          allowsRecordingIOS: false,
-          playsInSilentModeIOS: false,
-          staysActiveInBackground: false,
-          shouldDuckAndroid: true,
+        setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: false,
+          shouldPlayInBackground: false,
         });
       }
     };
@@ -240,32 +247,43 @@ export default function VideoPlayer() {
     }
   };
 
-  const handleExpoPlaybackStatusUpdate = (status: AVPlaybackStatus) => {
-    if (!status.isLoaded) {
-      if (status.error) {
-        setVideoError(status.error);
-      }
-      return;
-    }
-    
-    setVideoLoading(false);
-    setVideoError(null);
-    setPlaying(status.isPlaying);
-    setCurrentTime(status.positionMillis / 1000);
-    
-    if (status.durationMillis) {
-      setDuration(status.durationMillis / 1000);
-    }
+  // Native player event listeners (expo-video)
+  useEffect(() => {
+    if (isWeb) return;
 
-    // Mark as watched and loop when video finishes
-    if (status.didJustFinish) {
+    const timeSub = videoPlayer.addListener('timeUpdate', (e) => {
+      setCurrentTime(e.currentTime);
+    });
+    const statusSub = videoPlayer.addListener('statusChange', (e) => {
+      if (e.status === 'readyToPlay') {
+        setVideoLoading(false);
+        setVideoError(null);
+        if (videoPlayer.duration) {
+          setDuration(videoPlayer.duration);
+        }
+      } else if (e.status === 'error') {
+        setVideoError('Error al cargar el video');
+        setVideoLoading(false);
+      }
+    });
+    const playingSub = videoPlayer.addListener('playingChange', (e) => {
+      setPlaying(e.isPlaying);
+    });
+    const endSub = videoPlayer.addListener('playToEnd', () => {
       markAsWatched();
       // Auto-loop: restart the video only if autoRepeat is enabled
-      if (autoRepeat && expoVideoRef.current) {
-        expoVideoRef.current.replayAsync();
+      if (autoRepeatRef.current) {
+        videoPlayer.replay();
       }
-    }
-  };
+    });
+
+    return () => {
+      timeSub.remove();
+      statusSub.remove();
+      playingSub.remove();
+      endSub.remove();
+    };
+  }, [videoPlayer, isWeb]);
 
   // Mark video as watched
   const markAsWatched = async () => {
@@ -305,12 +323,11 @@ export default function VideoPlayer() {
         }
       }
     } else {
-      if (!expoVideoRef.current) return;
       try {
         if (playing) {
-          await expoVideoRef.current.pauseAsync();
+          videoPlayer.pause();
         } else {
-          await expoVideoRef.current.playAsync();
+          videoPlayer.play();
         }
       } catch (e) {
         console.error('Play error:', e);
@@ -326,12 +343,11 @@ export default function VideoPlayer() {
         video.currentTime = safeTime;
       }
     } else {
-      if (expoVideoRef.current) {
-        try {
-          await expoVideoRef.current.setPositionAsync(safeTime * 1000);
-        } catch (e) {
-          console.error('Seek error:', e);
-        }
+      try {
+        videoPlayer.currentTime = safeTime;
+        setCurrentTime(safeTime);
+      } catch (e) {
+        console.error('Seek error:', e);
       }
     }
   };
@@ -435,26 +451,11 @@ export default function VideoPlayer() {
                 autoPlay={true}
               />
             ) : (
-              <ExpoVideo
-                ref={expoVideoRef}
-                source={{ uri: videoUrl }}
+              <VideoView
+                player={videoPlayer}
                 style={styles.video}
-                resizeMode={ResizeMode.CONTAIN}
-                shouldPlay={true}
-                isLooping={false}
-                useNativeControls={false}
-                onPlaybackStatusUpdate={handleExpoPlaybackStatusUpdate}
-                onLoad={(status) => {
-                  setVideoLoading(false);
-                  if ('durationMillis' in status && status.durationMillis) {
-                    setDuration(status.durationMillis / 1000);
-                  }
-                }}
-                onError={(error) => {
-                  console.error('Video load error:', error);
-                  setVideoError('Error al cargar el video');
-                  setVideoLoading(false);
-                }}
+                contentFit="contain"
+                nativeControls={false}
               />
             )}
             
@@ -473,9 +474,9 @@ export default function VideoPlayer() {
                   onPress={() => {
                     setVideoError(null);
                     setVideoLoading(true);
-                    if (expoVideoRef.current) {
-                      expoVideoRef.current.unloadAsync().then(() => {
-                        expoVideoRef.current?.loadAsync({ uri: videoUrl });
+                    if (!isWeb && nativeVideoUrl) {
+                      videoPlayer.replaceAsync(nativeVideoUrl).catch((e: any) => {
+                        console.error('Video reload error:', e);
                       });
                     }
                   }}

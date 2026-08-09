@@ -94,6 +94,7 @@ class AccessCode(BaseModel):
     student_phone: Optional[str] = None
     student_notes: Optional[str] = None
     student_full_name: Optional[str] = None
+    is_demo: bool = False
 
 class AccessCodeCreate(BaseModel):
     client_name: str
@@ -872,8 +873,8 @@ async def verify_access_code(verify: AccessCodeVerify):
             await db.login_history.insert_one(login_record)
             raise HTTPException(status_code=401, detail="Access code has expired")
     
-    # Single device enforcement
-    if verify.device_id:
+    # Single device enforcement (skipped for demo/review codes)
+    if verify.device_id and not code.get('is_demo'):
         registered_device = code.get('registered_device_id')
         
         if registered_device and registered_device != verify.device_id:

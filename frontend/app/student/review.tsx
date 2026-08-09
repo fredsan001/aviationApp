@@ -12,7 +12,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { Video as ExpoVideo, ResizeMode, Audio } from 'expo-av';
+import { VideoView, useVideoPlayer, VideoPlayer } from 'expo-video';
+import { setAudioModeAsync } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
 
@@ -26,6 +27,49 @@ interface WatchedVideo {
   watched_at?: string;
 }
 
+interface ReviewVideoItemProps {
+  videoUrl: string;
+  videoId: string;
+  isActive: boolean;
+  isPlaying: boolean;
+  isAutoMode: boolean;
+  onEnd: () => void;
+  registerPlayer: (id: string, player: VideoPlayer | null) => void;
+}
+
+const ReviewVideoItem = ({ videoUrl, videoId, isActive, isPlaying, isAutoMode, onEnd, registerPlayer }: ReviewVideoItemProps) => {
+  const player = useVideoPlayer(videoUrl);
+
+  useEffect(() => {
+    registerPlayer(videoId, player);
+    return () => registerPlayer(videoId, null);
+  }, [player, videoId, registerPlayer]);
+
+  useEffect(() => {
+    if (isActive && isPlaying) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [isActive, isPlaying, player]);
+
+  useEffect(() => {
+    const sub = player.addListener('playToEnd', () => {
+      if (isActive) onEnd();
+    });
+    return () => sub.remove();
+  }, [player, isActive, onEnd]);
+
+  return (
+    <VideoView
+      player={player}
+      style={styles.video}
+      contentFit="contain"
+      nativeControls={!isAutoMode}
+    />
+  );
+};
+
 export default function ReviewScreen() {
   const { accessCode } = useAppStore();
   const [videos, setVideos] = useState<WatchedVideo[]>([]);
@@ -37,7 +81,11 @@ export default function ReviewScreen() {
   const [isAutoMode, setIsAutoMode] = useState(false);
   
   const flatListRef = useRef<FlatList>(null);
-  const videoRefs = useRef<{ [key: string]: ExpoVideo | null }>({});
+  const videoPlayersRef = useRef<{ [key: string]: VideoPlayer | null }>({});
+
+  const registerPlayer = useCallback((vid: string, player: VideoPlayer | null) => {
+    videoPlayersRef.current[vid] = player;
+  }, []);
 
   useEffect(() => {
     fetchWatchedVideos();
@@ -45,11 +93,10 @@ export default function ReviewScreen() {
   }, []);
 
   const setupAudio = async () => {
-    await Audio.setAudioModeAsync({
-      allowsRecordingIOS: false,
-      playsInSilentModeIOS: true,
-      staysActiveInBackground: true,
-      shouldDuckAndroid: true,
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
     });
   };
 
@@ -72,9 +119,9 @@ export default function ReviewScreen() {
     if (currentRepeat < repeatCount) {
       // Repeat current video
       setCurrentRepeat(prev => prev + 1);
-      const currentVideo = videoRefs.current[videos[currentIndex]?.id];
+      const currentVideo = videoPlayersRef.current[videos[currentIndex]?.id];
       if (currentVideo) {
-        currentVideo.replayAsync();
+        currentVideo.replay();
       }
     } else {
       // Move to next video
@@ -126,19 +173,14 @@ export default function ReviewScreen() {
 
         <View style={styles.videoWrapper}>
           {Platform.OS !== 'web' ? (
-            <ExpoVideo
-              ref={(ref) => { videoRefs.current[item.id] = ref; }}
-              source={{ uri: videoUrl }}
-              style={styles.video}
-              resizeMode={ResizeMode.CONTAIN}
-              shouldPlay={isActive && isPlaying}
-              isLooping={false}
-              onPlaybackStatusUpdate={(status) => {
-                if (status.isLoaded && status.didJustFinish && isActive) {
-                  handleVideoEnd();
-                }
-              }}
-              useNativeControls={!isAutoMode}
+            <ReviewVideoItem
+              videoUrl={videoUrl}
+              videoId={item.id}
+              isActive={isActive}
+              isPlaying={isPlaying}
+              isAutoMode={isAutoMode}
+              onEnd={handleVideoEnd}
+              registerPlayer={registerPlayer}
             />
           ) : (
             <video

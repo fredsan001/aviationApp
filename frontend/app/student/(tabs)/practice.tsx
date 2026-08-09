@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Audio } from 'expo-av';
+import { useAudioRecorder, RecordingPresets, AudioModule, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { useFocusEffect } from 'expo-router';
 import { useAppStore } from '../../../src/store/appStore';
 import { apiService } from '../../../src/utils/api';
@@ -117,19 +117,21 @@ export default function PracticeScreen() {
   const [isListeningRecording, setIsListeningRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [selectedLevel, setSelectedLevel] = useState<number>(1);
-  const listeningRecordingRef = useRef<Audio.Recording | null>(null);
+  const listeningRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   
   const { accessCode } = useAppStore();
-  const soundRef = useRef<Audio.Sound | null>(null);
-  const recordingRef = useRef<Audio.Recording | null>(null);
+  const soundRef = useRef<AudioPlayer | null>(null);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const scrollViewRef = useRef<ScrollView>(null);
 
   useEffect(() => {
     setupAudio();
     return () => {
-      if (soundRef.current) soundRef.current.unloadAsync();
-      if (recordingRef.current) recordingRef.current.stopAndUnloadAsync();
+      if (soundRef.current) {
+        soundRef.current.remove();
+        soundRef.current = null;
+      }
     };
   }, []);
 
@@ -148,20 +150,18 @@ export default function PracticeScreen() {
     try {
       // Stop any playing audio
       if (soundRef.current) {
-        await soundRef.current.stopAsync();
-        await soundRef.current.unloadAsync();
+        soundRef.current.pause();
+        soundRef.current.remove();
         soundRef.current = null;
       }
       
       // Stop any recording
-      if (recordingRef.current) {
-        await recordingRef.current.stopAndUnloadAsync();
-        recordingRef.current = null;
+      if (recorder.isRecording) {
+        await recorder.stop();
       }
       
-      if (listeningRecordingRef.current) {
-        await listeningRecordingRef.current.stopAndUnloadAsync();
-        listeningRecordingRef.current = null;
+      if (listeningRecorder.isRecording) {
+        await listeningRecorder.stop();
       }
       
       // Reset simulation state
@@ -186,11 +186,11 @@ export default function PracticeScreen() {
 
   const setupAudio = async () => {
     try {
-      await Audio.setAudioModeAsync({
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: false,
-        shouldDuckAndroid: true,
-        allowsRecordingIOS: true,
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: false,
+        shouldRouteThroughEarpiece: false,
+        allowsRecording: true,
       });
     } catch (e) {
       console.error('Audio setup error:', e);
@@ -221,7 +221,7 @@ export default function PracticeScreen() {
 
   const requestMicPermission = async () => {
     try {
-      const { status } = await Audio.requestPermissionsAsync();
+      const { status } = await AudioModule.requestRecordingPermissionsAsync();
       if (status !== 'granted') {
         Alert.alert('Permiso requerido', 'Necesitamos acceso al micrófono para grabar tu voz');
         return false;
@@ -238,34 +238,14 @@ export default function PracticeScreen() {
     if (!hasPermission) return;
 
     try {
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
 
-      const recording = new Audio.Recording();
-      // Use M4A format which is compatible with Whisper
-      await recording.prepareToRecordAsync({
-        ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
-        android: {
-          ...Audio.RecordingOptionsPresets.HIGH_QUALITY.android,
-          extension: '.m4a',
-          outputFormat: Audio.AndroidOutputFormat.MPEG_4,
-          audioEncoder: Audio.AndroidAudioEncoder.AAC,
-        },
-        ios: {
-          ...Audio.RecordingOptionsPresets.HIGH_QUALITY.ios,
-          extension: '.m4a',
-          outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
-          audioQuality: Audio.IOSAudioQuality.HIGH,
-        },
-        web: {
-          mimeType: 'audio/webm',
-          bitsPerSecond: 128000,
-        },
-      });
-      await recording.startAsync();
-      recordingRef.current = recording;
+      // HIGH_QUALITY preset records M4A/AAC which is compatible with Whisper
+      await recorder.prepareToRecordAsync();
+      recorder.record();
       setIsRecording(true);
     } catch (e) {
       console.error('Recording error:', e);
@@ -274,14 +254,10 @@ export default function PracticeScreen() {
   };
 
   const stopRecording = async () => {
-    if (!recordingRef.current) return '';
-    
     setIsRecording(false);
     try {
-      await recordingRef.current.stopAndUnloadAsync();
-      const uri = recordingRef.current.getURI();
-      recordingRef.current = null;
-      return uri || '';
+      await recorder.stop();
+      return recorder.uri || '';
     } catch (e) {
       console.error('Stop recording error:', e);
       return '';
@@ -384,20 +360,19 @@ export default function PracticeScreen() {
   const playATCAudio = async (base64Audio: string) => {
     try {
       if (soundRef.current) {
-        await soundRef.current.unloadAsync();
+        soundRef.current.remove();
+        soundRef.current = null;
       }
 
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: `data:audio/mp3;base64,${base64Audio}` },
-        { shouldPlay: true }
-      );
-      soundRef.current = sound;
+      const player = createAudioPlayer({ uri: `data:audio/mp3;base64,${base64Audio}` });
+      soundRef.current = player;
 
-      sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.isLoaded && status.didJustFinish) {
+      player.addListener('playbackStatusUpdate', (status) => {
+        if (status.didJustFinish) {
           setIsReceiving(false);
         }
       });
+      player.play();
     } catch (e) {
       console.error('Error playing audio:', e);
       setIsReceiving(false);
@@ -488,7 +463,7 @@ export default function PracticeScreen() {
     setSelectedScenario(null);
     setMessages([]);
     if (soundRef.current) {
-      await soundRef.current.stopAsync();
+      soundRef.current.pause();
     }
   };
 
@@ -526,7 +501,7 @@ export default function PracticeScreen() {
       // Cleanup previous sound
       if (soundRef.current) {
         try {
-          await soundRef.current.unloadAsync();
+          soundRef.current.remove();
         } catch (e) {
           // Ignore cleanup errors
         }
@@ -536,43 +511,36 @@ export default function PracticeScreen() {
       const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
       const audioUrl = `${API_URL}${listeningSegment.stream_url}`;
       
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: audioUrl },
-        { 
-          shouldPlay: false,
-          positionMillis: listeningSegment.start_time * 1000,
-        }
-      );
-      soundRef.current = sound;
+      const player = createAudioPlayer({ uri: audioUrl }, 250);
+      soundRef.current = player;
 
-      // Calculate duration and track finish state
+      // Calculate duration and track finish state (expo-audio uses seconds)
       const duration = (listeningSegment.end_time - listeningSegment.start_time) * 1000;
+      const startPos = listeningSegment.start_time;
       let hasFinished = false;
       
       // Set up playback status update to stop at end_time
-      sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.isLoaded && !hasFinished) {
-          const currentPos = status.positionMillis;
-          const startPos = listeningSegment.start_time * 1000;
-          
-          if (currentPos >= startPos + duration || status.didJustFinish) {
+      player.addListener('playbackStatusUpdate', (status) => {
+        if (!hasFinished) {
+          if (status.currentTime >= startPos + duration / 1000 || status.didJustFinish) {
             hasFinished = true;
+            player.pause();
             setIsPlaying(false);
-            // Don't call stopAsync here - it causes the seeking interrupted error
           }
         }
       });
 
-      await sound.playAsync();
+      await player.seekTo(startPos);
+      player.play();
 
       // Auto-stop after duration with proper error handling
-      setTimeout(async () => {
+      setTimeout(() => {
         if (soundRef.current && !hasFinished) {
           hasFinished = true;
           try {
-            await soundRef.current.stopAsync();
+            soundRef.current.pause();
           } catch (e) {
-            // Ignore seeking interrupted errors
+            // Ignore errors
           }
           setIsPlaying(false);
         }
@@ -591,34 +559,14 @@ export default function PracticeScreen() {
     if (!hasPermission) return;
 
     try {
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
 
-      const recording = new Audio.Recording();
-      // Use M4A format which is compatible with Whisper
-      await recording.prepareToRecordAsync({
-        ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
-        android: {
-          ...Audio.RecordingOptionsPresets.HIGH_QUALITY.android,
-          extension: '.m4a',
-          outputFormat: Audio.AndroidOutputFormat.MPEG_4,
-          audioEncoder: Audio.AndroidAudioEncoder.AAC,
-        },
-        ios: {
-          ...Audio.RecordingOptionsPresets.HIGH_QUALITY.ios,
-          extension: '.m4a',
-          outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
-          audioQuality: Audio.IOSAudioQuality.HIGH,
-        },
-        web: {
-          mimeType: 'audio/webm',
-          bitsPerSecond: 128000,
-        },
-      });
-      await recording.startAsync();
-      listeningRecordingRef.current = recording;
+      // HIGH_QUALITY preset records M4A/AAC which is compatible with Whisper
+      await listeningRecorder.prepareToRecordAsync();
+      listeningRecorder.record();
       setIsListeningRecording(true);
     } catch (e) {
       console.error('Recording error:', e);
@@ -627,15 +575,12 @@ export default function PracticeScreen() {
   };
 
   const stopListeningRecording = async () => {
-    if (!listeningRecordingRef.current) return;
-    
     setIsListeningRecording(false);
     setIsTranscribing(true);
     
     try {
-      await listeningRecordingRef.current.stopAndUnloadAsync();
-      const uri = listeningRecordingRef.current.getURI();
-      listeningRecordingRef.current = null;
+      await listeningRecorder.stop();
+      const uri = listeningRecorder.uri;
       
       if (uri) {
         // Transcribe the audio
@@ -691,7 +636,7 @@ export default function PracticeScreen() {
     setShowListeningResult(false);
     setMode('menu');
     if (soundRef.current) {
-      soundRef.current.stopAsync();
+      soundRef.current.pause();
     }
   };
 

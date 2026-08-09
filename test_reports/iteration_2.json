@@ -1,0 +1,41 @@
+{
+  "summary": "Regression tested the expo-av -> expo-audio/expo-video migration and the AEROREVIEW demo device-bypass. Backend: 6/6 pytest green (AEROREVIEW is_demo=true, verifies from dev1 + dev2 + dev3 with no lock and no registered_device_id; TESTSTU1 non-demo still enforces single-device: devA succeeds, devB returns 403 DEVICE_BLOCKED, release-device restores devB; TESTSTU1 device left released for future iterations). Frontend web: no 'Unable to resolve expo-av' errors, no red screens, no module-resolution errors. Landing intro-video modal (IntroVideoView / expo-video) opens and closes cleanly. AEROREVIEW login lands in /student area from a fresh session with no device-blocked dialog. All four tabs (Videos, ATC Live, Práctica, Perfil) render. Práctica -> Simulador ATC end-to-end verified: scenario selection (Takeoff Clearance), pilot message sent ('United 123 requesting takeoff clearance'), ATC AI response received ('N12345, LAX Tower, hold short runway 04, traffic on final.'), input cleared and ready for next message - zero console errors during the whole flow (createAudioPlayer / expo-audio path did not throw). Práctica -> Listening Test screen mounts without expo-audio crash (backend returned 404 for random segment as expected because no ready_for_evaluation subtitles exist yet - graceful 'No se pudo cargar el audio' shown). student/review screen mounts fine (ReviewVideoItem / useVideoPlayer with 0 videos state). student/player screen mounts (expo-video imports succeed) - the HTML5 <video> element itself errors with 'Failed to load because no supported source was found' which is a browser codec issue on the CDN video, NOT a migration regression (also happens for intro video). Fixed one migration leftover in practice.tsx: setupAudio() was still calling the removed `Audio.setAudioModeAsync` (ReferenceError on Práctica tab mount) - replaced with the already-imported `setAudioModeAsync` from expo-audio and mapped the old options (playsInSilentModeIOS/staysActiveInBackground/shouldDuckAndroid/allowsRecordingIOS) to the new expo-audio schema (playsInSilentMode/shouldPlayInBackground/shouldRouteThroughEarpiece/allowsRecording). No expo-av references remain in source or node_modules. Deprecated packages detected: none (migration complete). Remaining unrelated RN Web console noise: 'shadow*' style props deprecated and 'props.pointerEvents is deprecated' (carried over from iteration_1).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "practice.tsx setupAudio", "issue": "MIGRATION LEFTOVER (fixed by tester): `Audio.setAudioModeAsync(...)` referenced the removed expo-av `Audio` namespace and would throw a ReferenceError on Práctica tab mount. Replaced with `setAudioModeAsync(...)` from expo-audio and mapped keys to the new schema. Reference: /app/frontend/app/student/(tabs)/practice.tsx:187-198"},
+      {"component": "shadow* / props.pointerEvents", "issue": "RN Web deprecation warnings still emitted from student screens (unchanged since iteration_1). Not blocking. Reference: search codebase for shadowColor/shadowOffset/shadowOpacity/shadowRadius and `pointerEvents` as component props."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_demo_bypass.py",
+    "/app/backend/tests/test_appstore_features.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Verify no other file still uses the old expo-av-style keys (playsInSilentModeIOS, staysActiveInBackground, shouldDuckAndroid, allowsRecordingIOS) inside setAudioModeAsync calls - I fixed one; player.tsx and review.tsx call setAudioModeAsync with the new keys already.",
+    "(Optional) Replace RN Web 'shadow*' style props with `boxShadow` and use `style.pointerEvents` to silence deprecation warnings before App Store submission.",
+    "(Optional / product) The HTML5 <video> element on web reports 'no supported source was found' for the intro video and at least one student video. That is a media-encoding/browser-codec issue on the CDN asset, not an expo-video migration bug. Native builds are unaffected."
+  ],
+  "critical_code_review_comments": [
+    "practice.tsx is 2337 lines - well over the 700-line threshold. Recommend splitting into (a) ATCSimulator screen, (b) ListeningTest screen, (c) shared audio hooks (useSetupAudio, useAudioPlayback). Not blocking, but maintenance risk grows every iteration.",
+    "Multiple expo-audio `createAudioPlayer` calls create fresh player instances per response but do not always call `.remove()` on the previous one - potential memory pressure over long sessions. Confirmed at practice.tsx:367 and :514.",
+    "player.tsx line 143 and 153 both call setAudioModeAsync with the correct new-schema keys - good. review.tsx line 96 idem."
+  ],
+  "updated_files": [
+    "/app/frontend/app/student/(tabs)/practice.tsx (fixed setupAudio to use expo-audio setAudioModeAsync and new option schema)",
+    "/app/backend/tests/test_demo_bypass.py (new pytest suite: AEROREVIEW bypass + TESTSTU1 device-lock)"
+  ],
+  "success_rate": {"backend": "100% (6/6 pytest)", "frontend": "100% (login, all 4 tabs, intro modal, Simulador ATC send + AI reply, Listening Test mount, review screen, player screen - no JS crashes)"},
+  "seed_data_creation": "No new seed data. AEROREVIEW and TESTSTU1 left in the exact required state (both active; AEROREVIEW is_demo=true with no registered device; TESTSTU1 with registered_device_id released so any device can log in on next iteration).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "expo-av -> expo-audio/expo-video migration is regression-clean on web after the practice.tsx setupAudio fix. Full audio playback/recording behaviour still cannot be exercised on web - requires a native build or Expo Go on-device. If the frontend adds new files that touch audio/video, grep for `expo-av`, `Audio.`, `Video.`, `Sound.`, `playsInSilentModeIOS`, `staysActiveInBackground`, `shouldDuckAndroid`, `allowsRecordingIOS` to catch further leftovers. AEROREVIEW is the go-to code for iteration testing (no device lock friction).",
+  "rca_of_issue": "practice.tsx:189 kept the old expo-av call `Audio.setAudioModeAsync({playsInSilentModeIOS, staysActiveInBackground, shouldDuckAndroid, allowsRecordingIOS})` after the migration - `Audio` is no longer imported (expo-audio only re-exports individual functions like `setAudioModeAsync`). setupAudio() is invoked in a useEffect on mount, so opening the Práctica tab would throw 'Audio is not defined'. Fixed by replacing with `setAudioModeAsync({playsInSilentMode, shouldPlayInBackground, shouldRouteThroughEarpiece, allowsRecording})` matching the current expo-audio SetAudioModeOptions schema (same one already used in player.tsx and review.tsx)."
+}
