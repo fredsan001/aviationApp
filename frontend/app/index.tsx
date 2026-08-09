@@ -291,6 +291,7 @@ export default function HomeScreen() {
                   <Ionicons name="key-outline" size={22} color="#666" style={styles.inputIcon} />
                   <TextInput
                     ref={accessCodeRef}
+                    testID="access-code-input"
                     style={styles.input}
                     placeholder="Código de Acceso"
                     placeholderTextColor="#666"
@@ -305,6 +306,7 @@ export default function HomeScreen() {
                 </View>
 
                 <TouchableOpacity
+                  testID="student-login-button"
                   style={[styles.button, styles.primaryButton]}
                   onPress={handleStudentLogin}
                   disabled={loading}

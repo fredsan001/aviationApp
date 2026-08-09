@@ -19,10 +19,9 @@ import * as SecureStore from 'expo-secure-store';
 
 export default function ProfileScreen() {
   const { clientName, accessCode, logout } = useAppStore();
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [helpContent, setHelpContent] = useState('');
   const [helpModalVisible, setHelpModalVisible] = useState(false);
-  const [loadingHelp, setLoadingHelp] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   useEffect(() => {
     loadHelpContent();
@@ -77,6 +76,45 @@ export default function ProfileScreen() {
     setHelpModalVisible(true);
   };
 
+  const performAccountDeletion = async () => {
+    if (!accessCode) return;
+    setDeletingAccount(true);
+    try {
+      await apiService.deleteStudentAccount(accessCode);
+      await clearSavedAccessCode();
+      logout();
+      if (Platform.OS === 'web') {
+        window.alert('Tu cuenta y todos tus datos han sido eliminados.');
+        window.location.href = '/';
+      } else {
+        Alert.alert('Cuenta Eliminada', 'Tu cuenta y todos tus datos han sido eliminados.');
+        router.replace('/');
+      }
+    } catch (error) {
+      console.error('Error deleting account:', error);
+      if (Platform.OS === 'web') {
+        window.alert('No se pudo eliminar la cuenta. Intenta de nuevo.');
+      } else {
+        Alert.alert('Error', 'No se pudo eliminar la cuenta. Intenta de nuevo.');
+      }
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const handleDeleteAccount = () => {
+    const message =
+      'Esta acción es permanente. Se eliminarán tu perfil, progreso, resultados de pruebas e historial, y tu código de acceso quedará desactivado.\n\n¿Deseas continuar?';
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) performAccountDeletion();
+    } else {
+      Alert.alert('Eliminar Cuenta y Datos', message, [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Eliminar Todo', style: 'destructive', onPress: performAccountDeletion },
+      ]);
+    }
+  };
+
   const getInitials = (name: string) => {
     return name
       .split(' ')
@@ -93,15 +131,6 @@ export default function ProfileScreen() {
       subtitle: 'Videos guardados',
       color: '#F44336',
       onPress: () => router.push('/student/favorites'),
-    },
-    {
-      icon: 'notifications',
-      title: 'Notificaciones',
-      subtitle: notificationsEnabled ? 'Activadas' : 'Desactivadas',
-      color: '#FF9800',
-      toggle: true,
-      value: notificationsEnabled,
-      onPress: () => setNotificationsEnabled(!notificationsEnabled),
     },
     {
       icon: 'help-circle',
@@ -170,27 +199,30 @@ export default function ProfileScreen() {
                 <Text style={styles.menuTitle}>{item.title}</Text>
                 <Text style={styles.menuSubtitle}>{item.subtitle}</Text>
               </View>
-              {item.toggle ? (
-                <View style={[
-                  styles.toggleContainer,
-                  item.value && styles.toggleContainerActive
-                ]}>
-                  <View style={[
-                    styles.toggleCircle,
-                    item.value && styles.toggleCircleActive
-                  ]} />
-                </View>
-              ) : (
-                <Ionicons name="chevron-forward" size={20} color="#666" />
-              )}
+              <Ionicons name="chevron-forward" size={20} color="#666" />
             </TouchableOpacity>
           ))}
         </View>
 
         {/* Logout Button */}
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+        <TouchableOpacity testID="logout-button" style={styles.logoutButton} onPress={handleLogout}>
           <Ionicons name="log-out-outline" size={22} color="#F44336" />
           <Text style={styles.logoutText}>Cerrar Sesión</Text>
+        </TouchableOpacity>
+
+        {/* Delete Account Button (App Store requirement) */}
+        <TouchableOpacity
+          testID="delete-account-button"
+          style={styles.deleteAccountButton}
+          onPress={handleDeleteAccount}
+          disabled={deletingAccount}
+        >
+          {deletingAccount ? (
+            <ActivityIndicator size="small" color="#F44336" />
+          ) : (
+            <Ionicons name="trash-outline" size={18} color="#F44336" />
+          )}
+          <Text style={styles.deleteAccountText}>Eliminar Cuenta y Datos</Text>
         </TouchableOpacity>
 
         {/* Footer */}
@@ -359,27 +391,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#888',
   },
-  toggleContainer: {
-    width: 48,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#333',
-    padding: 2,
-    justifyContent: 'center',
-  },
-  toggleContainerActive: {
-    backgroundColor: '#4CAF50',
-  },
-  toggleCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#888',
-  },
-  toggleCircleActive: {
-    backgroundColor: '#fff',
-    alignSelf: 'flex-end',
-  },
   logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -395,6 +406,23 @@ const styles = StyleSheet.create({
     color: '#F44336',
     fontSize: 16,
     fontWeight: '600',
+  },
+  deleteAccountButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(244, 67, 54, 0.3)',
+    gap: 8,
+  },
+  deleteAccountText: {
+    color: '#F44336',
+    fontSize: 14,
+    fontWeight: '500',
   },
   footer: {
     alignItems: 'center',

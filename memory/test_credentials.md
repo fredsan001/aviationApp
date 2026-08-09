@@ -1,0 +1,15 @@
+# Test Credentials - AeroEnglish
+
+## Admin
+- Login: Admin password on the landing screen ("Acceso Administrador")
+- Password: `aero2024admin`
+
+## Student
+- Login: Access code on the landing screen
+- Access code: `TESTSTU1` (client name: "Test Student")
+- Note: codes are device-locked. If "device blocked" appears, release device from admin panel (Códigos) or create a new code via POST /api/access-codes.
+
+## Key new endpoints (June 2026)
+- `GET /api/privacy-policy` — public privacy policy HTML
+- `GET /api/support` — public support page HTML
+- `DELETE /api/student/{access_code}/account` — deletes all student data + deactivates code

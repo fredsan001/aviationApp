@@ -270,6 +270,12 @@ export const apiService = {
     return response.data;
   },
   
+  // Account Deletion (App Store requirement)
+  deleteStudentAccount: async (accessCode: string) => {
+    const response = await api.delete(`/student/${accessCode}/account`);
+    return response.data;
+  },
+
   // Device Management
   releaseDevice: async (codeId: string) => {
     const response = await api.put(`/access-codes/${codeId}/release-device`);

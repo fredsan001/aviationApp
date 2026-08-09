@@ -14,7 +14,8 @@
         "UIBackgroundModes": [
           "audio"
         ],
-        "NSMicrophoneUsageDescription": "Se requiere acceso al micrófono para practicar comunicaciones ATC"
+        "NSMicrophoneUsageDescription": "Se requiere acceso al micrófono para practicar comunicaciones ATC",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "bundleIdentifier": "app.emergent.skycommapp67d20674"
     },

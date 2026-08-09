@@ -2,7 +2,7 @@ from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Form, B
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-from fastapi.responses import StreamingResponse, Response
+from fastapi.responses import StreamingResponse, Response, HTMLResponse
 import os
 import logging
 import json
@@ -934,6 +934,130 @@ async def delete_access_code(code_id: str):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Access code not found")
     return {"message": "Access code deleted"}
+
+# ------------ Student Account Deletion (App Store requirement) ------------
+
+@api_router.delete("/student/{access_code}/account")
+async def delete_student_account(access_code: str):
+    """Delete all personal data associated with a student's access code.
+    Wipes progress, test results, login history, profile info and device
+    registration, then deactivates the code."""
+    code = await db.access_codes.find_one({"code": access_code})
+    if not code:
+        raise HTTPException(status_code=404, detail="Access code not found")
+
+    await db.user_progress.delete_many({"access_code": access_code})
+    await db.listening_test_results.delete_many({"access_code": access_code})
+    await db.login_history.delete_many({"access_code": access_code})
+    await db.access_codes.update_one(
+        {"code": access_code},
+        {
+            "$set": {"is_active": False},
+            "$unset": {
+                "student_email": "",
+                "student_phone": "",
+                "student_notes": "",
+                "student_full_name": "",
+                "registered_device_id": "",
+                "device_name": "",
+            },
+        },
+    )
+    return {"message": "Account and all associated data deleted"}
+
+# ------------ Public Legal Pages (App Store requirement) ------------
+
+PRIVACY_POLICY_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Privacy Policy - AeroEnglish</title>
+<style>
+body{font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:760px;margin:0 auto;padding:24px;line-height:1.6;color:#222}
+h1{color:#1565C0}h2{color:#1976D2;margin-top:28px}footer{margin-top:40px;color:#777;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Privacy Policy — AeroEnglish</h1>
+<p><em>Last updated: June 2026</em></p>
+<p>AeroEnglish ("the App") is an educational application for learning aviation English and ATC (Air Traffic Control) communications. This policy describes what data we collect and how we use it.</p>
+
+<h2>1. Information We Collect</h2>
+<ul>
+<li><strong>Access code and student profile:</strong> Your instructor creates an access code for you. It may be associated with your name, email and phone number, provided for course administration purposes.</li>
+<li><strong>Device identifier:</strong> An anonymous device identifier is stored to link your access code to a single device (license enforcement).</li>
+<li><strong>Learning progress:</strong> Videos watched, favorites, practice results and listening-test scores are stored to track your progress.</li>
+<li><strong>Voice recordings:</strong> When you use the ATC Simulator or practice exercises, your voice is recorded and sent to our servers for transcription and evaluation. Recordings are processed and are not permanently stored.</li>
+</ul>
+
+<h2>2. How We Use Your Information</h2>
+<ul>
+<li>To provide access to course content assigned by your instructor.</li>
+<li>To track and display your learning progress.</li>
+<li>To transcribe and evaluate your ATC radio communications using AI services (OpenAI Whisper and GPT models). Audio is sent to these services solely for transcription/evaluation.</li>
+</ul>
+
+<h2>3. Data Sharing</h2>
+<p>We do not sell your data. We do not use advertising or tracking SDKs. Voice audio is shared with OpenAI solely to provide transcription and AI evaluation features. Your instructor (course administrator) can view your learning progress and login activity.</p>
+
+<h2>4. Data Retention and Deletion</h2>
+<p>Your data is retained while your access code is active. You can delete your account and all associated data at any time from the App: <strong>Profile &rarr; Eliminar Cuenta y Datos</strong>. This permanently removes your profile information, learning progress, test results, login history and device registration, and deactivates your access code.</p>
+
+<h2>5. Children's Privacy</h2>
+<p>The App is intended for student pilots and aviation professionals. It is not directed at children under 13, and we do not knowingly collect data from children.</p>
+
+<h2>6. Security</h2>
+<p>All communication between the App and our servers uses HTTPS encryption.</p>
+
+<h2>7. Contact</h2>
+<p>If you have questions about this policy or wish to request data deletion, contact your course instructor or reach us through the support page.</p>
+
+<footer>AeroEnglish &copy; 2026 — Aviation English &amp; ATC Communications Training</footer>
+</body>
+</html>"""
+
+SUPPORT_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Support - AeroEnglish</title>
+<style>
+body{font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:760px;margin:0 auto;padding:24px;line-height:1.6;color:#222}
+h1{color:#1565C0}h2{color:#1976D2;margin-top:28px}footer{margin-top:40px;color:#777;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Support — AeroEnglish</h1>
+<p>AeroEnglish is an educational app for learning aviation English and ATC communications, created by a professional pilot.</p>
+
+<h2>How to Get Access</h2>
+<p>Access to the App is provided through an access code issued by your instructor. If you do not have a code, contact your instructor or course administrator.</p>
+
+<h2>Common Questions</h2>
+<ul>
+<li><strong>I forgot my access code:</strong> Contact your instructor to recover or reissue your code.</li>
+<li><strong>My code says it is registered to another device:</strong> Each code is linked to one device. Ask your instructor to release the device from the admin panel.</li>
+<li><strong>How do I delete my account and data?</strong> In the App go to Profile &rarr; Eliminar Cuenta y Datos. See our <a href="/api/privacy-policy">Privacy Policy</a>.</li>
+</ul>
+
+<h2>Contact</h2>
+<p>For technical support or questions, contact your course instructor, or use the Help section inside the App (Profile &rarr; Ayuda).</p>
+
+<footer>AeroEnglish &copy; 2026 — Aviation English &amp; ATC Communications Training</footer>
+</body>
+</html>"""
+
+@api_router.get("/privacy-policy", response_class=HTMLResponse)
+async def privacy_policy():
+    """Public privacy policy page (required for App Store)"""
+    return HTMLResponse(content=PRIVACY_POLICY_HTML)
+
+@api_router.get("/support", response_class=HTMLResponse)
+async def support_page():
+    """Public support page (required for App Store)"""
+    return HTMLResponse(content=SUPPORT_HTML)
 
 # ------------ Student Profile & Login History ------------
 

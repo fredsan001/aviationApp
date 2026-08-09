@@ -1,0 +1,45 @@
+{
+  "summary": "Tested App Store submission features: (1) GET /api/privacy-policy and (2) GET /api/support both return 200 with proper HTML content. (3) Student account deletion endpoint DELETE /api/student/{code}/account fully verified end-to-end - deactivates code, wipes progress/test/login history, unsets student profile fields and device registration. (4) Frontend regression: student login with TESTSTU1 navigates to the four student tabs (Videos, ATC Live, Práctica, Perfil). (5) Frontend delete flow with temporary code DELTEST1 confirmed: window.confirm shown, API called successfully, window.alert shown, user redirected to landing screen, and backend state confirms is_active=false and verify returns 401. All 4 pytest cases pass and e2e frontend flow passes. Cleanup performed: DELTEST1 deleted, TESTSTU1 device released. Deprecated packages detected: expo-av (console warned it will be removed in SDK 54; migrate to expo-audio / expo-video).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "profile.tsx handleLogout", "issue": "Logout uses Alert.alert which does not render as a dialog on React Native Web, so the confirmation step is effectively skipped on web (during regression the Alert never appeared and logout callback didn't fire until a manual browser refresh). Consider the same Platform.OS === 'web' + window.confirm pattern already used in handleDeleteAccount. Reference: /app/frontend/app/student/(tabs)/profile.tsx:51-73", "testID": "logout-button", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Perfil", "issues": ["'Eliminar Cuenta y Datos' button uses red text on dark background which is fine, but consider adding an outline style consistent with logout for clearer destructive affordance (optional)."]}
+    ],
+    "react_native_issues": [
+      {"component": "expo-av", "issue": "Deprecated package: 'Expo AV has been deprecated and will be removed in SDK 54. Use the `expo-audio` and `expo-video` packages'. Console warning fired on landing screen. Reference: /app/frontend/package.json (expo-av dependency) - migrate audio playback/recording to expo-audio and video to expo-video."},
+      {"component": "shadow* / pointerEvents style props", "issue": "React Native Web console warns 'shadow*' style props are deprecated (use boxShadow) and 'props.pointerEvents is deprecated (use style.pointerEvents)'. Search the codebase for shadowColor/shadowOffset/shadowOpacity/shadowRadius and pointerEvents as props, migrate to style equivalents / boxShadow."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_appstore_features.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Migrate expo-av to expo-audio + expo-video before App Store submission (mandatory per Expo SDK 54 deprecation).",
+    "Fix handleLogout on web to use window.confirm (mirror handleDeleteAccount) so 'Cerrar Sesión' works reliably on the web preview.",
+    "Optional: replace 'shadow*' style props with boxShadow and use style.pointerEvents to silence RN Web deprecation warnings."
+  ],
+  "critical_code_review_comments": [
+    "profile.tsx (490 lines) — under the 700-line threshold but consider extracting handleLogout / handleDeleteAccount into a shared hook.",
+    "Backend delete_student_account correctly uses $unset for PII and $set is_active=false; login-history & progress wipes are covered. No ObjectId leakage observed.",
+    "Landing screen (index.tsx) and profile buttons lacked testID attributes; added minimal testIDs (access-code-input, student-login-button, logout-button, delete-account-button) to enable stable e2e testing."
+  ],
+  "updated_files": [
+    "/app/frontend/app/index.tsx (added testID to access code input & Iniciar button)",
+    "/app/frontend/app/student/(tabs)/profile.tsx (added testID to logout & delete-account buttons)",
+    "/app/backend/tests/test_appstore_features.py (new pytest suite)"
+  ],
+  "success_rate": {"backend": "100% (4/4 pytest)", "frontend": "100% (login regression + full delete e2e)"},
+  "seed_data_creation": "Created temporary access code DELTEST1 via POST /api/access-codes for the frontend delete-account e2e; after the delete flow deactivated it, DELTEST1 was deleted via DELETE /api/access-codes/{id} and TESTSTU1's device was released via PUT /api/access-codes/{id}/release-device. Backend test suite also creates/cleans up its own DEL* codes.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "All App-Store-related endpoints and the Profile delete flow are green. TESTSTU1 is active with no device registered. Note the expo-av deprecation warning appearing in every page load - it does not break the app but is called out for the App Store migration path. If retesting logout on web, expect the current Alert.alert path to not show a dialog (bug flagged).",
+  "rca_of_issue": "N/A - features work as designed."
+}
