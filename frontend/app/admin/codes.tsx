@@ -143,6 +143,44 @@ export default function ManageAccessCodes() {
     );
   };
 
+  const applyExpiry = async (code: AccessCodeWithDevice, days: number | null) => {
+    try {
+      await apiService.updateCodeExpiry(code.id, days);
+      fetchCodes();
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo actualizar la vigencia');
+    }
+  };
+
+  const handleSetExpiry = (code: AccessCodeWithDevice) => {
+    if (Platform.OS === 'web') {
+      const input = window.prompt(
+        `Vigencia de la membresía de "${code.client_name}":\nIngresa el número de días desde hoy (ej. 30, 90, 365).\nDeja vacío para quitar el vencimiento.`,
+        '30'
+      );
+      if (input === null) return;
+      const days = input.trim() === '' ? null : parseInt(input.trim(), 10);
+      if (days !== null && (isNaN(days) || days <= 0)) {
+        window.alert('Ingresa un número de días válido');
+        return;
+      }
+      applyExpiry(code, days);
+    } else {
+      Alert.alert(
+        'Vigencia de Membresía',
+        `Define cuándo vence la membresía de "${code.client_name}" (a partir de hoy):`,
+        [
+          { text: '30 días', onPress: () => applyExpiry(code, 30) },
+          { text: '90 días', onPress: () => applyExpiry(code, 90) },
+          { text: '180 días', onPress: () => applyExpiry(code, 180) },
+          { text: '365 días', onPress: () => applyExpiry(code, 365) },
+          { text: 'Sin vencimiento', onPress: () => applyExpiry(code, null) },
+          { text: 'Cancelar', style: 'cancel' },
+        ]
+      );
+    }
+  };
+
   const handleReleaseDevice = async (code: AccessCodeWithDevice) => {
     Alert.alert(
       'Liberar Dispositivo',
@@ -270,8 +308,29 @@ export default function ManageAccessCodes() {
           <Text style={styles.codeText}>{item.code}</Text>
         </View>
         <Text style={styles.dateText}>
-          Creado: {new Date(item.created_at).toLocaleDateString()}
+          Membresía desde: {new Date(item.created_at).toLocaleDateString()}
         </Text>
+        {(() => {
+          if (!item.expires_at) {
+            return (
+              <TouchableOpacity onPress={() => handleSetExpiry(item)}>
+                <Text style={[styles.dateText, { color: '#2196F3' }]}>
+                  Vence: Sin vencimiento (toca para definir)
+                </Text>
+              </TouchableOpacity>
+            );
+          }
+          const daysLeft = Math.ceil((new Date(item.expires_at).getTime() - Date.now()) / 86400000);
+          const expiryColor = daysLeft < 0 ? '#F44336' : daysLeft <= 7 ? '#FF9800' : '#4CAF50';
+          return (
+            <TouchableOpacity onPress={() => handleSetExpiry(item)}>
+              <Text style={[styles.dateText, { color: expiryColor }]}>
+                Vence: {new Date(item.expires_at).toLocaleDateString()}{' '}
+                {daysLeft < 0 ? '(vencida)' : `(${daysLeft} día${daysLeft === 1 ? '' : 's'})`}
+              </Text>
+            </TouchableOpacity>
+          );
+        })()}
         
         {/* Device Status */}
         {item.registered_device_id ? (

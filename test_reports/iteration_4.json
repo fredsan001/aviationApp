@@ -1,0 +1,56 @@
+{
+  "summary": "Iteration 4 feature/bug regression. Backend 6/8 (75%): toggle-publish flip+stamp OK, expiry set/remove + days_remaining OK, invalid-code 401 OK, video stream 206 video/mp4 OK, durations>0 across all ready videos OK. Two backend bugs: (1) GET /api/videos does NOT expose is_published/published_at for OLDER videos whose DB docs lack the field (Mongo projection returns only existing fields); (2) ACCOUNT_INACTIVE branch is UNREACHABLE because verify_access_code pre-filters is_active:true so inactive codes fall through to 401 'Código de acceso inválido' instead of 403 ACCOUNT_INACTIVE. Frontend visual pass on AEROREVIEW: NUEVO badge shown, real durations (no 0:00), ATC Live shows 16 stations with English labels (Tower/Approach/Center/Ground), Práctica screen loads cleanly, admin Manage Videos shows eye publish toggle on each card, admin Access Codes shows 'Membresía desde' + 'Vence: Sin vencimiento (toca para definir)' rows for all 5 codes. Because of backend bug #2 the 'Cuenta Inactiva' modal cannot fire for real inactive codes even though the frontend branch exists.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/access-codes/verify",
+        "issue": "ACCOUNT_INACTIVE branch unreachable. server.py:882 queries db.access_codes.find_one({'code': code, 'is_active': True}) — inactive codes return None and hit the generic 401 'Código de acceso inválido' at server.py:898. The `if not code.get('is_active')` block at server.py:900-906 can never execute. Frontend 'Cuenta Inactiva' modal will never be triggered by a real inactive code. Fix: remove `is_active: True` from the initial find_one so the inactive check can run.",
+        "priority": "HIGH"
+      },
+      {
+        "endpoint": "GET /api/videos",
+        "issue": "is_published / published_at missing from response items for OLDER videos whose DB docs lack the fields (Mongo inclusion-projection returns keys only when present). Student list `NUEVO badge` and admin `Oculto para estudiantes` checks that rely on `item.is_published === false` still work by coincidence (fall-back to true), but the flag being absent prevents any per-video processing that reads it. Fix: after the query, normalize each doc: `v.setdefault('is_published', True)` and `v.setdefault('published_at', None)`; also backfill existing docs with an update_many."
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "Login with inactive access code → Cuenta Inactiva modal",
+        "issue": "Cannot verify E2E because backend never returns 403 ACCOUNT_INACTIVE (see backend critical #1). The frontend branch in app/index.tsx:202-206 exists but is unreachable in production.",
+        "affected_testIDs": ["access-code-input", "student-login-button"]
+      }
+    ],
+    "design_issues": [],
+    "react_native_issues": [
+      {
+        "component": "expo-router web navigation",
+        "issue": "Uncaught 'Cannot read properties of undefined (reading stale)' at router.getRehydratedState after using browser back navigation from /admin/videos to /admin. Reproduced once during testing; likely pre-existing expo-router web edge case, not caused by this iteration. Reference: app/_layout.tsx:8:37 in the stack."
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration4_features.py",
+    "/app/test_reports/pytest/iteration_4_results.xml"
+  ],
+  "action_items": [
+    "Fix backend server.py:882: drop the `is_active: True` filter in verify_access_code initial find_one so the ACCOUNT_INACTIVE 403 branch actually executes.",
+    "Fix backend GET /api/videos: normalize response docs to include is_published (default True) and published_at (default None). Optionally run a one-time update_many to backfill legacy docs.",
+    "Optional: investigate expo-router 'stale' undefined error during browser back on /admin. Not blocking release."
+  ],
+  "critical_code_review_comments": [
+    "server.py verify_access_code has dead code in the ACCOUNT_INACTIVE branch due to the query pre-filter — this is a functional silent failure of the newly implemented feature.",
+    "MongoDB inclusion-projections don't add missing keys; when adding new schema fields (is_published/published_at) always backfill legacy docs or normalize in the serializer."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration4_features.py (new)"
+  ],
+  "success_rate": {"backend": "75%", "frontend": "100% for renderable UI checks"},
+  "seed_data_creation": "None persisted. Test created a temp inactive code (TEST_TMP_*) which was deleted in teardown. Set 30-day expiry on TESTSTU1 and reverted to null (Sin vencimiento) in teardown — verified in admin UI. Toggled publish state on first video and restored to original state.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Reuse /app/backend/tests/test_iteration4_features.py. Two backend fixes required (see action_items). After fixing verify_access_code, the frontend ACCOUNT_INACTIVE modal path (app/index.tsx:202) should be re-verified with a Playwright login flow using a deactivated code.",
+  "rca_of_issue": "ACCOUNT_INACTIVE feature broken by ordering bug: server.py:882 filters `is_active: True` when fetching the code, so any inactive code returns None from Mongo and the code proceeds to the generic 'invalid code' 401 at line 898. The intended 403 with ACCOUNT_INACTIVE detail (lines 903-906) is unreachable. Reproduce: create code, PUT /access-codes/{id}/toggle to deactivate, POST /access-codes/verify with that code → returns 401 'Código de acceso inválido' instead of 403 with 'ACCOUNT_INACTIVE'. Mitigation: change find_one query to only match by code, then keep the existing `if not code` (404/401) and `if not code.get('is_active')` (403 ACCOUNT_INACTIVE) branches."
+}

@@ -73,6 +73,86 @@ const LIVE_FEEDS: LiveFeed[] = [
     url: 'https://www.liveatc.net/hlisten.php?mount=omdb3&icao=omdb',
     type: 'tower',
   },
+  {
+    id: '7',
+    name: 'Atlanta Tower',
+    location: 'ATL, Georgia',
+    frequency: '119.100 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=katl_twr&icao=katl',
+    type: 'tower',
+  },
+  {
+    id: '8',
+    name: 'JFK Tower',
+    location: 'JFK, New York',
+    frequency: '119.100 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=kjfk_twr&icao=kjfk',
+    type: 'tower',
+  },
+  {
+    id: '9',
+    name: 'San Francisco Tower',
+    location: 'SFO, California',
+    frequency: '120.500 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=ksfo_twr&icao=ksfo',
+    type: 'tower',
+  },
+  {
+    id: '10',
+    name: 'Las Vegas Tower',
+    location: 'LAS, Nevada',
+    frequency: '119.900 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=klas_twr&icao=klas',
+    type: 'tower',
+  },
+  {
+    id: '11',
+    name: 'Boston Approach',
+    location: 'BOS, Massachusetts',
+    frequency: '120.600 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=kbos_app&icao=kbos',
+    type: 'approach',
+  },
+  {
+    id: '12',
+    name: 'Miami Approach',
+    location: 'MIA, Florida',
+    frequency: '124.850 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=kmia_app&icao=kmia',
+    type: 'approach',
+  },
+  {
+    id: '13',
+    name: 'Chicago O\'Hare Tower',
+    location: 'ORD, Illinois',
+    frequency: '120.750 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=kord_twr&icao=kord',
+    type: 'tower',
+  },
+  {
+    id: '14',
+    name: 'LAX Ground',
+    location: 'LAX, California',
+    frequency: '121.750 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=klax_gnd&icao=klax',
+    type: 'ground',
+  },
+  {
+    id: '15',
+    name: 'Toronto Tower',
+    location: 'YYZ, Canadá',
+    frequency: '118.700 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=cyyz9&icao=cyyz',
+    type: 'tower',
+  },
+  {
+    id: '16',
+    name: 'Atlanta Approach',
+    location: 'ATL, Georgia',
+    frequency: '127.900 MHz',
+    url: 'https://www.liveatc.net/hlisten.php?mount=katl_app&icao=katl',
+    type: 'approach',
+  },
 ];
 
 const getTypeColor = (type: LiveFeed['type']) => {
@@ -87,10 +167,10 @@ const getTypeColor = (type: LiveFeed['type']) => {
 
 const getTypeLabel = (type: LiveFeed['type']) => {
   switch (type) {
-    case 'tower': return 'Torre';
-    case 'approach': return 'Aproximación';
-    case 'center': return 'Centro';
-    case 'ground': return 'Tierra';
+    case 'tower': return 'Tower';
+    case 'approach': return 'Approach';
+    case 'center': return 'Center';
+    case 'ground': return 'Ground';
     default: return type;
   }
 };

@@ -37,7 +37,7 @@ export default function StudentVideos() {
   const [refreshing, setRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<'all' | 'path'>('all');
   
-  const { clientName, accessCode } = useAppStore();
+  const { clientName, accessCode, membershipDaysLeft } = useAppStore();
 
   // Special categories (Row 1)
   const specialCategories = [
@@ -97,7 +97,9 @@ export default function StudentVideos() {
       if (selectedCategory === '__watched__') {
         const watchedVideos = await apiService.getWatchedVideos(accessCode);
         // Merge progress data
-        const videosWithProgress = watchedVideos.map((v: VideoWithProgress) => ({
+        const videosWithProgress = watchedVideos
+          .filter((v: VideoWithProgress) => !v.is_processing && v.is_published !== false)
+          .map((v: VideoWithProgress) => ({
           ...v,
           ready_for_evaluation: progressData.get(v.id)?.ready_for_evaluation || false
         }));
@@ -105,12 +107,13 @@ export default function StudentVideos() {
       } else if (selectedCategory === '__unwatched__') {
         // Fetch all videos and filter out watched ones
         const allVideos = await apiService.getVideos();
-        const unwatchedVideos = allVideos.filter((v: Video) => !v.is_processing && !watchedIds.has(v.id));
+        const unwatchedVideos = allVideos.filter((v: Video) => !v.is_processing && v.is_published !== false && !watchedIds.has(v.id));
         setVideos(unwatchedVideos);
       } else if (selectedCategory === '__ready__') {
         // Videos marked as ready for evaluation
         const allVideos = await apiService.getVideos();
         const readyVideos = allVideos.filter((v: Video) => {
+          if (v.is_processing || v.is_published === false) return false;
           const progress = progressData.get(v.id);
           return progress?.ready_for_evaluation === true;
         }).map((v: Video) => ({
@@ -121,7 +124,7 @@ export default function StudentVideos() {
       } else {
         const videosData = await apiService.getVideos(selectedCategory || undefined);
         const videosWithProgress = videosData
-          .filter((v: Video) => !v.is_processing)
+          .filter((v: Video) => !v.is_processing && v.is_published !== false)
           .map((v: Video) => ({
             ...v,
             ready_for_evaluation: progressData.get(v.id)?.ready_for_evaluation || false
@@ -188,6 +191,10 @@ export default function StudentVideos() {
     const isWatched = watchedVideoIds.has(item.id) || (item.watched_count && item.watched_count > 0);
     const isReady = item.ready_for_evaluation || progressMap.get(item.id)?.ready_for_evaluation;
     
+    // "Recently added" badge: published (or created) within the last 7 days
+    const newRefDate = item.published_at || item.created_at;
+    const isNew = !!newRefDate && (Date.now() - new Date(newRefDate).getTime()) < 7 * 24 * 3600 * 1000;
+    
     // Path mode: Check if video is unlocked
     // First video is always unlocked, others require previous video to be watched
     let isLocked = false;
@@ -231,7 +238,12 @@ export default function StudentVideos() {
             </View>
           )}<View style={styles.durationBadge}>
             <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
-          </View>{isWatched && !isLocked && (
+          </View>{isNew && viewMode !== 'path' && (
+            <View style={styles.newBadge}>
+              <Ionicons name="sparkles" size={11} color="#fff" />
+              <Text style={styles.newBadgeText}>NUEVO</Text>
+            </View>
+          )}{isWatched && !isLocked && (
             <View style={styles.watchedBadge}>
               <Ionicons name="checkmark-circle" size={16} color="#4CAF50" />
               <Text style={styles.watchedText}>Visto</Text>
@@ -429,6 +441,18 @@ export default function StudentVideos() {
           <Ionicons name="repeat" size={18} color="#fff" />
           <Text style={styles.reviewButtonText}>Repaso ({watchedVideoIds.size} videos)</Text>
         </TouchableOpacity>
+      )}
+
+      {/* Membership expiry reminder */}
+      {membershipDaysLeft !== null && membershipDaysLeft <= 7 && (
+        <View style={styles.expiryBanner}>
+          <Ionicons name="time-outline" size={18} color="#FF9800" />
+          <Text style={styles.expiryBannerText}>
+            {membershipDaysLeft <= 0
+              ? 'Tu membresía vence hoy. Contacta a tu instructor para renovarla.'
+              : `Tu membresía vence en ${membershipDaysLeft} día${membershipDaysLeft === 1 ? '' : 's'}. Contacta a tu instructor para renovarla.`}
+          </Text>
+        </View>
       )}
 
       {/* Videos */}
@@ -672,6 +696,43 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 4,
+  },
+  newBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#E91E63',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  newBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  expiryBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255, 152, 0, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 152, 0, 0.4)',
+    borderRadius: 10,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  expiryBannerText: {
+    flex: 1,
+    color: '#FF9800',
+    fontSize: 13,
+    fontWeight: '500',
   },
   durationText: {
     color: '#fff',

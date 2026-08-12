@@ -126,6 +126,17 @@ export default function ManageVideos() {
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const handleTogglePublish = async (video: Video) => {
+    try {
+      const result = await apiService.toggleVideoPublish(video.id);
+      setVideos(prev => prev.map(v =>
+        v.id === video.id ? { ...v, is_published: result.is_published } : v
+      ));
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo cambiar el estado de publicación');
+    }
+  };
+
   const renderVideo = ({ item }: { item: Video }) => {
     // Calculate processing time if video is being processed
     const getProcessingTime = () => {
@@ -153,6 +164,12 @@ export default function ManageVideos() {
         <View style={styles.videoInfo}>
           <Text style={styles.videoTitle} numberOfLines={2}>{item.title}</Text>
           <Text style={styles.videoCategory}>{item.category}</Text>
+          {item.is_published === false && (
+            <View style={styles.hiddenBadge}>
+              <Ionicons name="eye-off" size={12} color="#FF9800" />
+              <Text style={styles.hiddenBadgeText}>Oculto para estudiantes</Text>
+            </View>
+          )}
           <View style={styles.videoMeta}>
             <Text style={styles.videoDuration}>{formatDuration(item.duration)}</Text>
             <Text style={styles.videoSubtitles}>
@@ -177,6 +194,16 @@ export default function ManageVideos() {
           )}
         </View>
         <View style={styles.videoActions}>
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => handleTogglePublish(item)}
+          >
+            <Ionicons
+              name={item.is_published === false ? 'eye-off' : 'eye'}
+              size={20}
+              color={item.is_published === false ? '#FF9800' : '#4CAF50'}
+            />
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.actionButton}
             onPress={() => router.push({ pathname: '/admin/edit-video', params: { id: item.id } })}
@@ -299,6 +326,17 @@ const styles = StyleSheet.create({
     color: '#888',
     fontSize: 14,
     marginBottom: 8,
+  },
+  hiddenBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 8,
+  },
+  hiddenBadgeText: {
+    color: '#FF9800',
+    fontSize: 12,
+    fontWeight: '600',
   },
   videoMeta: {
     flexDirection: 'row',

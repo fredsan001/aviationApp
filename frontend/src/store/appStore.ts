@@ -5,8 +5,9 @@ interface AppState {
   isAdmin: boolean;
   accessCode: string | null;
   clientName: string | null;
+  membershipDaysLeft: number | null;
   setAdmin: (isAdmin: boolean) => void;
-  setAccessCode: (code: string | null, clientName?: string) => void;
+  setAccessCode: (code: string | null, clientName?: string, daysLeft?: number | null) => void;
   loadStoredData: () => Promise<void>;
   logout: () => void;
 }
@@ -15,14 +16,15 @@ export const useAppStore = create<AppState>((set) => ({
   isAdmin: false,
   accessCode: null,
   clientName: null,
+  membershipDaysLeft: null,
   
   setAdmin: (isAdmin: boolean) => {
     set({ isAdmin });
     AsyncStorage.setItem('isAdmin', isAdmin ? 'true' : 'false');
   },
   
-  setAccessCode: (code: string | null, clientName?: string) => {
-    set({ accessCode: code, clientName: clientName || null });
+  setAccessCode: (code: string | null, clientName?: string, daysLeft?: number | null) => {
+    set({ accessCode: code, clientName: clientName || null, membershipDaysLeft: daysLeft ?? null });
     if (code) {
       AsyncStorage.setItem('accessCode', code);
       if (clientName) {

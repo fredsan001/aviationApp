@@ -143,7 +143,7 @@ export default function HomeScreen() {
     try {
       const deviceId = await getDeviceId();
       const result = await apiService.verifyAccessCode(savedCode, deviceId);
-      storeAccessCode(savedCode, result.client_name);
+      storeAccessCode(savedCode, result.client_name, result.days_remaining ?? null);
       router.replace('/student');
     } catch (error: any) {
       // If auto-login fails, clear saved code and show login screen
@@ -188,7 +188,7 @@ export default function HomeScreen() {
       // Save the access code for future logins
       await saveAccessCode(accessCode.trim().toUpperCase());
       
-      storeAccessCode(accessCode.trim().toUpperCase(), result.client_name);
+      storeAccessCode(accessCode.trim().toUpperCase(), result.client_name, result.days_remaining ?? null);
       router.replace('/student');
     } catch (error: any) {
       const detail = error.response?.data?.detail || 'Código de acceso inválido';
@@ -198,6 +198,11 @@ export default function HomeScreen() {
         showErrorModal(
           '⚠️ Dispositivo Bloqueado',
           'Este código de acceso ya está registrado en otro dispositivo.\n\nPor favor contacta al administrador para liberarlo.'
+        );
+      } else if (detail.includes('ACCOUNT_INACTIVE')) {
+        showErrorModal(
+          '🔒 Cuenta Inactiva',
+          'Tu cuenta está inactiva.\n\nPor favor contacta al administrador para reactivarla.'
         );
       } else {
         showErrorModal('Error', detail);

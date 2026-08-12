@@ -10,7 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 import base64
 import aiofiles
 import asyncio
@@ -30,6 +30,10 @@ UPLOADS_DIR.mkdir(exist_ok=True)
 
 # Create the main app without a prefix
 app = FastAPI()
+
+# Portable ffmpeg binary (bundled via imageio-ffmpeg, works after forks/deploys)
+import imageio_ffmpeg
+FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 
 @app.get("/health")
 async def health_check():
@@ -67,6 +71,8 @@ class Video(BaseModel):
     subtitles: List[Subtitle] = []
     created_at: datetime = Field(default_factory=datetime.utcnow)
     is_processing: bool = False
+    is_published: bool = True
+    published_at: Optional[datetime] = None
     processing_status: str = ""
     categories: List[str] = []  # Multiple categories support
 
@@ -184,9 +190,10 @@ async def compress_video(input_path: str, output_path: str, video_id: str) -> bo
         # Compress to 720p, use H.264 codec with reasonable quality
         # -crf 23 is good quality, -preset fast is reasonable speed
         process = await asyncio.create_subprocess_exec(
-            '/usr/bin/ffmpeg', '-i', input_path,
+            FFMPEG_PATH, '-i', input_path,
             '-vf', 'scale=-2:720',  # Scale to 720p height, maintain aspect ratio
             '-c:v', 'libx264',
+            '-pix_fmt', 'yuv420p',  # Standard range for maximum browser/iOS compatibility
             '-crf', '23',
             '-preset', 'fast',
             '-c:a', 'aac',
@@ -225,7 +232,7 @@ async def transcribe_video_audio(video_id: str, video_path: str):
         
         # Use ffmpeg to extract audio
         process = await asyncio.create_subprocess_exec(
-            '/usr/bin/ffmpeg', '-i', video_path, '-vn', '-acodec', 'libmp3lame', '-y', audio_path,
+            FFMPEG_PATH, '-i', video_path, '-vn', '-acodec', 'libmp3lame', '-y', audio_path,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE
         )
@@ -473,17 +480,19 @@ async def create_video(
                 import shutil
                 shutil.move(str(temp_path), str(file_path))
             
-            # Get video duration
+            # Get video duration (parse from ffmpeg output; ffprobe not bundled)
             duration = 0
             try:
                 result = await asyncio.create_subprocess_exec(
-                    '/usr/bin/ffprobe', '-v', 'error', '-show_entries', 'format=duration',
-                    '-of', 'default=noprint_wrappers=1:nokey=1', str(file_path),
+                    FFMPEG_PATH, '-i', str(file_path),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE
                 )
-                stdout, _ = await result.communicate()
-                duration = float(stdout.decode().strip()) if stdout.decode().strip() else 0
+                _, stderr = await result.communicate()
+                import re as _re
+                m = _re.search(r'Duration:\s*(\d+):(\d+):(\d+\.?\d*)', stderr.decode())
+                if m:
+                    duration = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
             except Exception as e:
                 logger.warning(f"Could not get video duration: {e}")
             
@@ -521,9 +530,14 @@ async def get_videos(category: Optional[str] = None):
     projection = {
         "id": 1, "title": 1, "description": 1, "category": 1, "categories": 1,
         "duration": 1, "created_at": 1, "is_processing": 1, "processing_status": 1,
+        "is_published": 1, "published_at": 1,
         "processing_progress": 1, "transcription_status": 1, "_id": 0
     }
     videos = await db.videos.find(query, projection).sort("created_at", -1).to_list(500)
+    # Normalize legacy docs that predate the publish feature
+    for v in videos:
+        v.setdefault("is_published", True)
+        v.setdefault("published_at", None)
     return serialize_doc(videos)
 
 @api_router.get("/videos/{video_id}")
@@ -559,6 +573,19 @@ async def delete_video(video_id: str):
     
     await db.videos.delete_one({"id": video_id})
     return {"message": "Video deleted"}
+
+@api_router.put("/videos/{video_id}/toggle-publish")
+async def toggle_video_publish(video_id: str):
+    """Admin: hide/publish a video for students. Publishing stamps published_at (used for 'new' badge)."""
+    video = await db.videos.find_one({"id": video_id})
+    if not video:
+        raise HTTPException(status_code=404, detail="Video not found")
+    new_state = not video.get('is_published', True)
+    update = {"is_published": new_state}
+    if new_state:
+        update["published_at"] = datetime.utcnow()
+    await db.videos.update_one({"id": video_id}, {"$set": update})
+    return {"is_published": new_state}
 
 @api_router.get("/videos/{video_id}/stream")
 async def stream_video(video_id: str, request: Request):
@@ -677,7 +704,7 @@ async def get_video_thumbnail(video_id: str):
         try:
             # Extract frame at 1 second (or beginning if video is shorter)
             subprocess.run([
-                'ffmpeg', '-i', str(file_path),
+                FFMPEG_PATH, '-i', str(file_path),
                 '-ss', '00:00:01',
                 '-vframes', '1',
                 '-vf', 'scale=320:-1',
@@ -856,7 +883,7 @@ async def get_access_codes():
 
 @api_router.post("/access-codes/verify")
 async def verify_access_code(verify: AccessCodeVerify):
-    code = await db.access_codes.find_one({"code": verify.code, "is_active": True})
+    code = await db.access_codes.find_one({"code": verify.code})
     
     # Log login attempt
     login_record = {
@@ -870,9 +897,17 @@ async def verify_access_code(verify: AccessCodeVerify):
     }
     
     if not code:
-        login_record["failure_reason"] = "Invalid or inactive access code"
+        login_record["failure_reason"] = "Invalid access code"
         await db.login_history.insert_one(login_record)
-        raise HTTPException(status_code=401, detail="Invalid or inactive access code")
+        raise HTTPException(status_code=401, detail="Código de acceso inválido")
+    
+    if not code.get('is_active'):
+        login_record["failure_reason"] = "Inactive account"
+        await db.login_history.insert_one(login_record)
+        raise HTTPException(
+            status_code=403,
+            detail="ACCOUNT_INACTIVE: Tu cuenta está inactiva. Por favor contacta al administrador para reactivarla."
+        )
     
     # Check expiration
     if code.get('expires_at'):
@@ -914,7 +949,27 @@ async def verify_access_code(verify: AccessCodeVerify):
         {"$set": {"last_login_at": datetime.utcnow()}}
     )
     
-    return {"valid": True, "client_name": code['client_name']}
+    # Days remaining until membership expires (for in-app expiry reminders)
+    days_remaining = None
+    if code.get('expires_at'):
+        days_remaining = max(0, (code['expires_at'] - datetime.utcnow()).days)
+    
+    return {"valid": True, "client_name": code['client_name'], "days_remaining": days_remaining}
+
+class CodeExpiryUpdate(BaseModel):
+    days: Optional[int] = None
+
+@api_router.put("/access-codes/{code_id}/expiry")
+async def update_code_expiry(code_id: str, body: CodeExpiryUpdate):
+    """Admin: set membership validity. days=N sets expires_at N days from now; days=None removes expiry."""
+    expires_at = datetime.utcnow() + timedelta(days=body.days) if body.days else None
+    result = await db.access_codes.update_one(
+        {"id": code_id},
+        {"$set": {"expires_at": expires_at}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Access code not found")
+    return {"expires_at": expires_at}
 
 @api_router.put("/access-codes/{code_id}/release-device")
 async def release_device(code_id: str):
@@ -1247,6 +1302,7 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage
 from emergentintegrations.llm.openai import OpenAITextToSpeech
 from pydub import AudioSegment
 from pydub.effects import low_pass_filter, high_pass_filter
+AudioSegment.converter = FFMPEG_PATH
 import io
 import random
 

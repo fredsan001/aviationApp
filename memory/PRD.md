@@ -32,6 +32,16 @@ App móvil Expo/React Native para aprender inglés aeronáutico y comunicaciones
 - ✅ **Código demo para Apple reviewer**: `AEROREVIEW` con `is_demo: true` — sin bloqueo de dispositivo (bypass en verify_access_code).
 - ✅ Documento de envío listo para copiar/pegar: `/app/memory/app_store_submission.md` (descripción, keywords, notas de review, App Privacy, age rating, checklist).
 
+## Iteración 4-5 (fixes + features post-TestFlight)
+- ✅ **ffmpeg restaurado** vía `imageio-ffmpeg` (pip, persiste en deploys) — el fork había perdido ffmpeg del sistema y los videos subidos quedaban sin comprimir (.mov HEVC, duración 0, irreproducibles). Todos los ffmpeg/ffprobe/pydub apuntan a FFMPEG_PATH; compresión ahora usa `-pix_fmt yuv420p`. Videos existentes reprocesados a H.264/AAC MP4 con duraciones correctas (script one-off `/app/backend/reprocess_videos.py`).
+- ✅ Audio del listening test/simulador: `setAudioModeAsync(allowsRecording:false)` antes de reproducir + espera de carga antes de seekTo/play (validación sonora real requiere dispositivo).
+- ✅ Modal de edición de subtítulos con KeyboardAvoidingView (teclado tapaba el input).
+- ✅ Membresías: admin ve "Membresía desde"/"Vence (X días)" y define vigencia (30/90/180/365/sin) → `PUT /api/access-codes/{id}/expiry`; verify devuelve `days_remaining`; banner de vencimiento al alumno cuando ≤7 días.
+- ✅ Cuenta inactiva: login muestra modal "Cuenta Inactiva – contacta al administrador" (403 ACCOUNT_INACTIVE).
+- ✅ ATC Live: 16 frecuencias, etiquetas en inglés (Tower/Approach/Center/Ground).
+- ✅ Ocultar/publicar videos (toggle ojo en admin, `PUT /api/videos/{id}/toggle-publish`); ocultos invisibles para alumnos; badge "NUEVO" en videos publicados <7 días.
+- Nota entorno de test: Playwright Chromium no decodifica H.264 — la reproducción en el <video> web no es validable headless (no es bug de la app).
+
 ## Pendiente (usuario / próximas sesiones)
 - ⚠️ **URL de backend de producción**: `EXPO_PUBLIC_BACKEND_URL` apunta a la URL preview. Antes del build final para App Store, el usuario debe publicar (botón Publish) y el build debe apuntar a la URL de producción persistente.
 - Usuario debe: subir screenshots, completar App Privacy questionnaire, clasificación por edades, URLs de privacidad (`{prod}/api/privacy-policy`) y soporte (`{prod}/api/support`) en App Store Connect, credenciales de review (código de acceso demo).

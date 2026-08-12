@@ -364,6 +364,12 @@ export default function PracticeScreen() {
         soundRef.current = null;
       }
 
+      // Switch audio session out of recording mode so playback uses the speaker at full volume
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
+
       const player = createAudioPlayer({ uri: `data:audio/mp3;base64,${base64Audio}` });
       soundRef.current = player;
 
@@ -511,6 +517,12 @@ export default function PracticeScreen() {
       const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
       const audioUrl = `${API_URL}${listeningSegment.stream_url}`;
       
+      // Switch audio session out of recording mode so playback uses the speaker at full volume
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
+      
       const player = createAudioPlayer({ uri: audioUrl }, 250);
       soundRef.current = player;
 
@@ -518,10 +530,18 @@ export default function PracticeScreen() {
       const duration = (listeningSegment.end_time - listeningSegment.start_time) * 1000;
       const startPos = listeningSegment.start_time;
       let hasFinished = false;
+      let started = false;
       
-      // Set up playback status update to stop at end_time
+      // Wait for the player to load, then seek to segment start and play.
+      // Also stop playback once the segment end is reached.
       player.addListener('playbackStatusUpdate', (status) => {
-        if (!hasFinished) {
+        if (!started && status.isLoaded) {
+          started = true;
+          player.seekTo(startPos)
+            .then(() => player.play())
+            .catch(() => player.play());
+        }
+        if (started && !hasFinished) {
           if (status.currentTime >= startPos + duration / 1000 || status.didJustFinish) {
             hasFinished = true;
             player.pause();
@@ -530,10 +550,7 @@ export default function PracticeScreen() {
         }
       });
 
-      await player.seekTo(startPos);
-      player.play();
-
-      // Auto-stop after duration with proper error handling
+      // Auto-stop fallback with generous margin for load time
       setTimeout(() => {
         if (soundRef.current && !hasFinished) {
           hasFinished = true;
@@ -544,7 +561,7 @@ export default function PracticeScreen() {
           }
           setIsPlaying(false);
         }
-      }, duration + 500);
+      }, duration + 4000);
 
     } catch (e) {
       console.error('Error playing segment:', e);

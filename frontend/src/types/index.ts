@@ -17,6 +17,8 @@ export interface Video {
   created_at: string;
   is_processing: boolean;
   processing_status: string;
+  is_published?: boolean;
+  published_at?: string;
 }
 
 export interface Category {
