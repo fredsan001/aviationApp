@@ -195,7 +195,7 @@ async def compress_video(input_path: str, output_path: str, video_id: str) -> bo
             '-c:v', 'libx264',
             '-pix_fmt', 'yuv420p',  # Standard range for maximum browser/iOS compatibility
             '-crf', '23',
-            '-preset', 'fast',
+            '-preset', 'veryfast',
             '-c:a', 'aac',
             '-b:a', '128k',
             '-movflags', '+faststart',  # Enable streaming
@@ -468,17 +468,40 @@ async def create_video(
     # Compress video in background
     async def process_video():
         try:
-            # Compress the video
-            compressed = await compress_video(str(temp_path), str(file_path), video_id)
-            
-            if compressed:
-                # Remove temp file
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
+            if file_ext == '.mp4':
+                # MP4 FAST PATH: no re-encoding, just optimize for streaming (takes seconds).
+                # Recommended upload format: MP4 (H.264 + AAC), 1280x720.
+                await db.videos.update_one(
+                    {"id": video_id},
+                    {"$set": {"processing_status": "Preparando video (sin compresión)...", "processing_progress": 20}}
+                )
+                proc = await asyncio.create_subprocess_exec(
+                    FFMPEG_PATH, '-i', str(temp_path),
+                    '-c', 'copy', '-movflags', '+faststart',
+                    '-y', str(file_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE
+                )
+                await proc.communicate()
+                if proc.returncode == 0 and file_path.exists() and os.path.getsize(str(file_path)) > 1000:
+                    if os.path.exists(temp_path):
+                        os.remove(temp_path)
+                else:
+                    # Remux failed - keep original file as-is
+                    import shutil
+                    shutil.move(str(temp_path), str(file_path))
             else:
-                # If compression failed, just rename temp file
-                import shutil
-                shutil.move(str(temp_path), str(file_path))
+                # Non-MP4 (.mov/.avi/.webm): full transcode to H.264/AAC 720p
+                compressed = await compress_video(str(temp_path), str(file_path), video_id)
+                
+                if compressed:
+                    # Remove temp file
+                    if os.path.exists(temp_path):
+                        os.remove(temp_path)
+                else:
+                    # If compression failed, just rename temp file
+                    import shutil
+                    shutil.move(str(temp_path), str(file_path))
             
             # Get video duration (parse from ffmpeg output; ffprobe not bundled)
             duration = 0
@@ -587,6 +610,24 @@ async def toggle_video_publish(video_id: str):
     await db.videos.update_one({"id": video_id}, {"$set": update})
     return {"is_published": new_state}
 
+async def resolve_video_file(video: dict):
+    """Return the on-disk file for a video, self-healing stale filenames
+    (e.g. DB points to .mov but only the converted .mp4 exists after a redeploy)."""
+    file_path = UPLOADS_DIR / video['video_filename']
+    if file_path.exists():
+        return file_path
+    stem = Path(video['video_filename']).stem
+    for ext in ('.mp4', '.mov', '.webm', '.avi'):
+        alt = UPLOADS_DIR / f"{stem}{ext}"
+        if alt.exists():
+            await db.videos.update_one(
+                {"id": video['id']},
+                {"$set": {"video_filename": alt.name}}
+            )
+            video['video_filename'] = alt.name
+            return alt
+    raise HTTPException(status_code=404, detail="Video file not found")
+
 @api_router.get("/videos/{video_id}/stream")
 async def stream_video(video_id: str, request: Request):
     """Stream video file with proper Range Request support for iOS/Safari"""
@@ -596,9 +637,7 @@ async def stream_video(video_id: str, request: Request):
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
     
-    file_path = UPLOADS_DIR / video['video_filename']
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Video file not found")
+    file_path = await resolve_video_file(video)
     
     # Determine content type
     ext = file_path.suffix.lower()
@@ -692,9 +731,7 @@ async def get_video_thumbnail(video_id: str):
     if not video:
         raise HTTPException(status_code=404, detail="Video not found")
     
-    file_path = UPLOADS_DIR / video['video_filename']
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Video file not found")
+    file_path = await resolve_video_file(video)
     
     # Generate thumbnail path
     thumbnail_path = UPLOADS_DIR / f"{video_id}_thumb.jpg"

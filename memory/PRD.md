@@ -42,6 +42,11 @@ App móvil Expo/React Native para aprender inglés aeronáutico y comunicaciones
 - ✅ Ocultar/publicar videos (toggle ojo en admin, `PUT /api/videos/{id}/toggle-publish`); ocultos invisibles para alumnos; badge "NUEVO" en videos publicados <7 días.
 - Nota entorno de test: Playwright Chromium no decodifica H.264 — la reproducción en el <video> web no es validable headless (no es bug de la app).
 
+## Iteración 6-7 (videos: formato ideal + auto-reparación)
+- ✅ **MP4 fast path**: subir `.mp4` NO recomprime — solo remux `+faststart` (~2s, byte-exacto). Otros formatos (.mov/.avi/.webm) transcodifican a H.264/AAC 720p con preset veryfast. Hint verde en pantalla de subida con formato recomendado: **MP4 (H.264+AAC), 1280×720, 30fps**.
+- ✅ **Auto-reparación** `resolve_video_file()` en stream y thumbnail: si el filename de la DB no existe en disco (p.ej. producción con referencias .mov tras redeploy), busca el mismo basename con otra extensión, lo sirve y corrige la DB automáticamente.
+- ⚠️ ADVERTENCIA PENDIENTE de comunicar/resolver: `/app/backend/uploads` viaja con la imagen del deploy — videos subidos EN producción se pierden en el siguiente redeploy. Solución futura: migrar a Emergent Object Storage.
+
 ## Pendiente (usuario / próximas sesiones)
 - ⚠️ **URL de backend de producción**: `EXPO_PUBLIC_BACKEND_URL` apunta a la URL preview. Antes del build final para App Store, el usuario debe publicar (botón Publish) y el build debe apuntar a la URL de producción persistente.
 - Usuario debe: subir screenshots, completar App Privacy questionnaire, clasificación por edades, URLs de privacidad (`{prod}/api/privacy-policy`) y soporte (`{prod}/api/support`) en App Store Connect, credenciales de review (código de acceso demo).

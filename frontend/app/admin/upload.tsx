@@ -240,6 +240,15 @@ export default function UploadVideo() {
             </View>
           </TouchableOpacity>
 
+          {/* Recommended format hint */}
+          <View style={styles.formatHint}>
+            <Ionicons name="flash" size={16} color="#4CAF50" />
+            <Text style={styles.formatHintText}>
+              Formato recomendado: <Text style={styles.formatHintBold}>MP4 (H.264 + AAC), 1280×720, 30 fps</Text>.
+              {'\n'}Los MP4 se suben SIN compresión (listos en segundos). Otros formatos (.mov, .avi) se convierten y tardan más.
+            </Text>
+          </View>
+
           {/* Title Input */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Título *</Text>
@@ -489,6 +498,27 @@ const styles = StyleSheet.create({
     color: '#888',
     fontSize: 14,
     marginTop: 8,
+  },
+  formatHint: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: 'rgba(76, 175, 80, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(76, 175, 80, 0.3)',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 16,
+  },
+  formatHintText: {
+    flex: 1,
+    color: '#aaa',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  formatHintBold: {
+    color: '#4CAF50',
+    fontWeight: '700',
   },
   inputGroup: {
     marginBottom: 20,
