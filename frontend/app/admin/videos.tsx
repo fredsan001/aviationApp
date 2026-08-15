@@ -173,7 +173,7 @@ export default function ManageVideos() {
           <View style={styles.videoMeta}>
             <Text style={styles.videoDuration}>{formatDuration(item.duration)}</Text>
             <Text style={styles.videoSubtitles}>
-              {item.subtitles?.length || 0} subtítulos
+              {item.subtitle_count ?? item.subtitles?.length ?? 0} subtítulos
             </Text>
           </View>
           {item.is_processing && (
@@ -194,6 +194,12 @@ export default function ManageVideos() {
           )}
         </View>
         <View style={styles.videoActions}>
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => router.push({ pathname: '/student/player', params: { id: item.id } })}
+          >
+            <Ionicons name="play-circle" size={20} color="#2196F3" />
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.actionButton}
             onPress={() => handleTogglePublish(item)}

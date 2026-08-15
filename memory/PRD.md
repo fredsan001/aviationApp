@@ -47,6 +47,16 @@ App móvil Expo/React Native para aprender inglés aeronáutico y comunicaciones
 - ✅ **Auto-reparación** `resolve_video_file()` en stream y thumbnail: si el filename de la DB no existe en disco (p.ej. producción con referencias .mov tras redeploy), busca el mismo basename con otra extensión, lo sirve y corrige la DB automáticamente.
 - ⚠️ ADVERTENCIA PENDIENTE de comunicar/resolver: `/app/backend/uploads` viaja con la imagen del deploy — videos subidos EN producción se pierden en el siguiente redeploy. Solución futura: migrar a Emergent Object Storage.
 
+## Iteración 8-9 (Object Storage + 5 features)
+- ✅ **Object Storage (Emergent) integrado**: los videos procesados se suben a almacenamiento persistente (`storage_path` en DB, ruta `aeroenglish/videos/...`); `resolve_video_file()` restaura archivos locales faltantes desde storage bajo demanda (stream + thumbnail) → soluciona pérdida de videos en producción K8s. Los 5 videos existentes migrados. Init en startup con EMERGENT_LLM_KEY + INTEGRATION_PROXY_URL.
+- ✅ Admin puede reproducir videos (botón play → pantalla del player; markAsWatched se omite sin accessCode).
+- ✅ Contador de subtítulos corregido: `subtitle_count` calculado con aggregation en GET /videos (antes siempre 0 porque subtitles no estaba en la projection).
+- ✅ Transcripción Whisper con `timestamp_granularities=["word","segment"]` → subtítulos en trozos de 3-6s (corta en ≥6s o ≥3s con puntuación). Aplica a transcripciones NUEVAS; para las viejas usar "Regenerar subtítulos".
+- ✅ Perfil alumno: chip de membresía (días restantes / sin vencimiento) + "Cambiar Código de Acceso" (modal, verifica código, cambia sesión y auto-login).
+- ✅ Filtro multi-categoría: GET /videos?category=X matchea categoría principal O secundarias ($or con `categories`).
+- ✅ Modo Repaso: selector de orden (Antiguos/Aleatorio con shuffle Fisher-Yates), botón pausa/play en modo auto, swipe al siguiente video con reproducción continua (scrollEnabled siempre).
+- Nota: la herramienta search_replace ha fallado silenciosamente varias veces en esta sesión (reporta éxito sin persistir) — SIEMPRE verificar con grep después de editar.
+
 ## Pendiente (usuario / próximas sesiones)
 - ⚠️ **URL de backend de producción**: `EXPO_PUBLIC_BACKEND_URL` apunta a la URL preview. Antes del build final para App Store, el usuario debe publicar (botón Publish) y el build debe apuntar a la URL de producción persistente.
 - Usuario debe: subir screenshots, completar App Privacy questionnaire, clasificación por edades, URLs de privacidad (`{prod}/api/privacy-policy`) y soporte (`{prod}/api/support`) en App Store Connect, credenciales de review (código de acceso demo).

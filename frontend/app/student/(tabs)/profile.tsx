@@ -9,6 +9,7 @@ import {
   Platform,
   Modal,
   ActivityIndicator,
+  TextInput,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,10 +19,14 @@ import { apiService } from '../../../src/utils/api';
 import * as SecureStore from 'expo-secure-store';
 
 export default function ProfileScreen() {
-  const { clientName, accessCode, logout } = useAppStore();
+  const { clientName, accessCode, membershipDaysLeft, logout, setAccessCode } = useAppStore();
   const [helpContent, setHelpContent] = useState('');
   const [helpModalVisible, setHelpModalVisible] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [changeCodeVisible, setChangeCodeVisible] = useState(false);
+  const [newCode, setNewCode] = useState('');
+  const [changingCode, setChangingCode] = useState(false);
+  const [changeCodeError, setChangeCodeError] = useState('');
 
   useEffect(() => {
     loadHelpContent();
@@ -72,6 +77,53 @@ export default function ProfileScreen() {
 
   const showHelp = () => {
     setHelpModalVisible(true);
+  };
+
+  const getStoredDeviceId = async (): Promise<string | undefined> => {
+    try {
+      if (Platform.OS === 'web') {
+        return localStorage.getItem('device_id') || undefined;
+      }
+      return (await SecureStore.getItemAsync('device_id')) || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const handleChangeCode = async () => {
+    const code = newCode.trim().toUpperCase();
+    if (!code) return;
+    setChangingCode(true);
+    setChangeCodeError('');
+    try {
+      const deviceId = await getStoredDeviceId();
+      const result = await apiService.verifyAccessCode(code, deviceId);
+      // Save the new code for auto-login
+      if (Platform.OS === 'web') {
+        localStorage.setItem('saved_access_code', code);
+      } else {
+        await SecureStore.setItemAsync('saved_access_code', code);
+      }
+      setAccessCode(code, result.client_name, result.days_remaining ?? null);
+      setChangeCodeVisible(false);
+      setNewCode('');
+      if (Platform.OS === 'web') {
+        window.alert(`Código cambiado. ¡Bienvenido, ${result.client_name}!`);
+      } else {
+        Alert.alert('Código Cambiado', `¡Bienvenido, ${result.client_name}!`);
+      }
+    } catch (error: any) {
+      const detail = error.response?.data?.detail || '';
+      if (detail.includes('DEVICE_BLOCKED')) {
+        setChangeCodeError('Ese código está registrado en otro dispositivo. Contacta al administrador.');
+      } else if (detail.includes('ACCOUNT_INACTIVE')) {
+        setChangeCodeError('Ese código está inactivo. Contacta al administrador.');
+      } else {
+        setChangeCodeError('Código inválido o expirado.');
+      }
+    } finally {
+      setChangingCode(false);
+    }
   };
 
   const performAccountDeletion = async () => {
@@ -131,6 +183,13 @@ export default function ProfileScreen() {
       onPress: () => router.push('/student/favorites'),
     },
     {
+      icon: 'swap-horizontal',
+      title: 'Cambiar Código de Acceso',
+      subtitle: 'Usar un código diferente',
+      color: '#FF9800',
+      onPress: () => { setChangeCodeError(''); setNewCode(''); setChangeCodeVisible(true); },
+    },
+    {
       icon: 'help-circle',
       title: 'Ayuda',
       subtitle: 'Información y guías',
@@ -165,6 +224,26 @@ export default function ProfileScreen() {
           <View style={styles.codeContainer}>
             <Ionicons name="key" size={14} color="#888" />
             <Text style={styles.codeText}>{accessCode}</Text>
+          </View>
+          <View style={[
+            styles.membershipRow,
+            membershipDaysLeft !== null && membershipDaysLeft <= 7 && styles.membershipRowWarning,
+          ]}>
+            <Ionicons
+              name="time-outline"
+              size={14}
+              color={membershipDaysLeft !== null && membershipDaysLeft <= 7 ? '#FF9800' : '#4CAF50'}
+            />
+            <Text style={[
+              styles.membershipText,
+              membershipDaysLeft !== null && membershipDaysLeft <= 7 && styles.membershipTextWarning,
+            ]}>
+              {membershipDaysLeft === null
+                ? 'Membresía sin vencimiento'
+                : membershipDaysLeft <= 0
+                  ? 'Membresía vence hoy'
+                  : `Membresía: ${membershipDaysLeft} día${membershipDaysLeft === 1 ? '' : 's'} restantes`}
+            </Text>
           </View>
         </View>
 
@@ -229,6 +308,55 @@ export default function ProfileScreen() {
           <Text style={styles.footerSubtext}>Comunicaciones Aeronáuticas</Text>
         </View>
       </ScrollView>
+
+      {/* Change Access Code Modal */}
+      <Modal
+        visible={changeCodeVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setChangeCodeVisible(false)}
+      >
+        <View style={styles.changeCodeOverlay}>
+          <View style={styles.changeCodeContent}>
+            <Text style={styles.changeCodeTitle}>Cambiar Código de Acceso</Text>
+            <Text style={styles.changeCodeSubtitle}>
+              Ingresa tu nuevo código. Tu sesión cambiará a la cuenta de ese código.
+            </Text>
+            <TextInput
+              style={styles.changeCodeInput}
+              value={newCode}
+              onChangeText={(t) => { setNewCode(t); setChangeCodeError(''); }}
+              placeholder="NUEVO CÓDIGO"
+              placeholderTextColor="#555"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={12}
+            />
+            {changeCodeError ? (
+              <Text style={styles.changeCodeErrorText}>{changeCodeError}</Text>
+            ) : null}
+            <View style={styles.changeCodeActions}>
+              <TouchableOpacity
+                style={styles.changeCodeCancelBtn}
+                onPress={() => setChangeCodeVisible(false)}
+              >
+                <Text style={styles.changeCodeCancelText}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.changeCodeConfirmBtn, (!newCode.trim() || changingCode) && { opacity: 0.5 }]}
+                onPress={handleChangeCode}
+                disabled={!newCode.trim() || changingCode}
+              >
+                {changingCode ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.changeCodeConfirmText}>Cambiar</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Help Modal */}
       <Modal
@@ -421,6 +549,96 @@ const styles = StyleSheet.create({
     color: '#F44336',
     fontSize: 14,
     fontWeight: '500',
+  },
+  membershipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(76, 175, 80, 0.1)',
+  },
+  membershipRowWarning: {
+    backgroundColor: 'rgba(255, 152, 0, 0.12)',
+  },
+  membershipText: {
+    color: '#4CAF50',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  membershipTextWarning: {
+    color: '#FF9800',
+  },
+  changeCodeOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  changeCodeContent: {
+    backgroundColor: '#1E1E1E',
+    borderRadius: 16,
+    padding: 24,
+  },
+  changeCodeTitle: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  changeCodeSubtitle: {
+    color: '#888',
+    fontSize: 13,
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  changeCodeInput: {
+    backgroundColor: '#2A2A2A',
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    color: '#fff',
+    fontSize: 18,
+    letterSpacing: 3,
+    textAlign: 'center',
+    fontWeight: '700',
+  },
+  changeCodeErrorText: {
+    color: '#F44336',
+    fontSize: 13,
+    marginTop: 10,
+    textAlign: 'center',
+  },
+  changeCodeActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  changeCodeCancelBtn: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 10,
+    backgroundColor: '#2A2A2A',
+    alignItems: 'center',
+  },
+  changeCodeCancelText: {
+    color: '#888',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  changeCodeConfirmBtn: {
+    flex: 1,
+    padding: 14,
+    borderRadius: 10,
+    backgroundColor: '#FF9800',
+    alignItems: 'center',
+  },
+  changeCodeConfirmText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '700',
   },
   footer: {
     alignItems: 'center',

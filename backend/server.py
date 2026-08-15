@@ -35,6 +35,78 @@ app = FastAPI()
 import imageio_ffmpeg
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 
+# ============ Emergent Object Storage (persistent video storage) ============
+import requests as _requests
+from starlette.concurrency import run_in_threadpool
+
+STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
+STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+EMERGENT_KEY = os.environ.get("EMERGENT_LLM_KEY")
+STORAGE_APP_NAME = "aeroenglish"
+_storage_key = None
+
+def init_storage():
+    """Call once; idempotent. Returns reusable storage_key."""
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    resp = _requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_KEY}, timeout=30)
+    resp.raise_for_status()
+    _storage_key = resp.json()["storage_key"]
+    return _storage_key
+
+def _put_object(path: str, data: bytes, content_type: str) -> dict:
+    global _storage_key
+    key = init_storage()
+    resp = _requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=300
+    )
+    if resp.status_code == 503:
+        # Stale storage key: reset and retry once
+        _storage_key = None
+        key = init_storage()
+        resp = _requests.put(
+            f"{STORAGE_URL}/objects/{path}",
+            headers={"X-Storage-Key": key, "Content-Type": content_type},
+            data=data, timeout=300
+        )
+    resp.raise_for_status()
+    return resp.json()
+
+def _get_object(path: str) -> bytes:
+    global _storage_key
+    key = init_storage()
+    resp = _requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=120)
+    if resp.status_code == 503:
+        _storage_key = None
+        key = init_storage()
+        resp = _requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=120)
+    resp.raise_for_status()
+    return resp.content
+
+async def upload_file_to_storage(local_path: str, filename: str, content_type: str):
+    """Upload a processed file to persistent object storage. Returns storage path or None."""
+    def _do():
+        with open(local_path, 'rb') as f:
+            data = f.read()
+        return _put_object(f"{STORAGE_APP_NAME}/videos/{filename}", data, content_type)
+    try:
+        result = await run_in_threadpool(_do)
+        return result["path"]
+    except Exception as e:
+        logger.error(f"Object storage upload failed for {filename}: {e}")
+        return None
+
+@app.on_event("startup")
+async def startup_init_storage():
+    try:
+        await run_in_threadpool(init_storage)
+        logger.info("Object storage initialized")
+    except Exception as e:
+        logger.warning(f"Object storage init failed (will retry on demand): {e}")
+
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
@@ -261,12 +333,41 @@ async def transcribe_video_audio(video_id: str, video_path: str):
                 response_format="verbose_json",
                 language="en",
                 prompt="This is aviation radio communication in English. Include technical aviation terminology.",
-                timestamp_granularities=["segment"]
+                timestamp_granularities=["word", "segment"]
             )
         
-        # Parse subtitles from segments
+        # Parse subtitles: prefer word-level timestamps to build short 3-6 second segments
         subtitles = []
-        if hasattr(response, 'segments') and response.segments:
+        words = getattr(response, 'words', None)
+        if words:
+            chunk_words = []
+            chunk_start = None
+            for w in words:
+                w_start = w.start if hasattr(w, 'start') else w.get('start', 0)
+                w_end = w.end if hasattr(w, 'end') else w.get('end', 0)
+                w_text = w.word if hasattr(w, 'word') else w.get('word', '')
+                if chunk_start is None:
+                    chunk_start = w_start
+                chunk_words.append(w_text)
+                chunk_dur = w_end - chunk_start
+                ends_clause = w_text.strip().endswith(('.', '?', '!', ','))
+                # Close chunk at 6s max, or at 3s+ on natural pauses
+                if chunk_dur >= 6 or (chunk_dur >= 3 and ends_clause):
+                    subtitles.append(Subtitle(
+                        start_time=chunk_start,
+                        end_time=w_end,
+                        text=' '.join(chunk_words).replace('  ', ' ').strip()
+                    ).dict())
+                    chunk_words = []
+                    chunk_start = None
+            if chunk_words:
+                last_end = words[-1].end if hasattr(words[-1], 'end') else words[-1].get('end', 0)
+                subtitles.append(Subtitle(
+                    start_time=chunk_start or 0,
+                    end_time=last_end,
+                    text=' '.join(chunk_words).replace('  ', ' ').strip()
+                ).dict())
+        elif hasattr(response, 'segments') and response.segments:
             for segment in response.segments:
                 subtitle = Subtitle(
                     start_time=segment.start if hasattr(segment, 'start') else segment.get('start', 0),
@@ -503,6 +604,13 @@ async def create_video(
                     import shutil
                     shutil.move(str(temp_path), str(file_path))
             
+            # Persist to Object Storage (survives redeploys/pod restarts)
+            storage_path = await upload_file_to_storage(str(file_path), unique_filename, 'video/mp4')
+            if storage_path:
+                await db.videos.update_one({"id": video_id}, {"$set": {"storage_path": storage_path}})
+            else:
+                logger.warning(f"Video {video_id} kept on local disk only (storage upload failed)")
+            
             # Get video duration (parse from ffmpeg output; ffprobe not bundled)
             duration = 0
             try:
@@ -548,15 +656,24 @@ async def create_video(
 async def get_videos(category: Optional[str] = None):
     query = {}
     if category:
-        query["category"] = category
-    # Use projection to fetch only necessary fields for listing
+        # Match videos whose primary category OR any additional category matches
+        query = {"$or": [{"category": category}, {"categories": category}]}
+    # Use projection to fetch only necessary fields for listing (+ computed subtitle_count)
     projection = {
         "id": 1, "title": 1, "description": 1, "category": 1, "categories": 1,
         "duration": 1, "created_at": 1, "is_processing": 1, "processing_status": 1,
         "is_published": 1, "published_at": 1,
-        "processing_progress": 1, "transcription_status": 1, "_id": 0
+        "processing_progress": 1, "transcription_status": 1,
+        "subtitle_count": 1, "_id": 0
     }
-    videos = await db.videos.find(query, projection).sort("created_at", -1).to_list(500)
+    pipeline = [
+        {"$match": query},
+        {"$addFields": {"subtitle_count": {"$size": {"$ifNull": ["$subtitles", []]}}}},
+        {"$project": projection},
+        {"$sort": {"created_at": -1}},
+        {"$limit": 500},
+    ]
+    videos = await db.videos.aggregate(pipeline).to_list(500)
     # Normalize legacy docs that predate the publish feature
     for v in videos:
         v.setdefault("is_published", True)
@@ -626,6 +743,23 @@ async def resolve_video_file(video: dict):
             )
             video['video_filename'] = alt.name
             return alt
+    # Last resort: restore from persistent Object Storage
+    if video.get('storage_path'):
+        try:
+            data = await run_in_threadpool(_get_object, video['storage_path'])
+            if data and len(data) > 1000:
+                restored = UPLOADS_DIR / Path(video['storage_path']).name
+                with open(restored, 'wb') as f:
+                    f.write(data)
+                await db.videos.update_one(
+                    {"id": video['id']},
+                    {"$set": {"video_filename": restored.name}}
+                )
+                video['video_filename'] = restored.name
+                logger.info(f"Restored video {video['id']} from object storage")
+                return restored
+        except Exception as e:
+            logger.error(f"Object storage restore failed for {video['id']}: {e}")
     raise HTTPException(status_code=404, detail="Video file not found")
 
 @api_router.get("/videos/{video_id}/stream")

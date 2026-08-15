@@ -79,6 +79,7 @@ export default function ReviewScreen() {
   const [currentRepeat, setCurrentRepeat] = useState(1);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isAutoMode, setIsAutoMode] = useState(false);
+  const [orderMode, setOrderMode] = useState<'oldest' | 'random'>('oldest');
   
   const flatListRef = useRef<FlatList>(null);
   const videoPlayersRef = useRef<{ [key: string]: VideoPlayer | null }>({});
@@ -100,12 +101,35 @@ export default function ReviewScreen() {
     });
   };
 
+  const applyOrder = useCallback((list: WatchedVideo[], mode: 'oldest' | 'random') => {
+    const arr = [...list];
+    if (mode === 'random') {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+    } else {
+      arr.sort((a: any, b: any) =>
+        new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+      );
+    }
+    return arr;
+  }, []);
+
+  const changeOrder = (mode: 'oldest' | 'random') => {
+    if (isAutoMode) return;
+    setOrderMode(mode);
+    setVideos(prev => applyOrder(prev, mode));
+    setCurrentIndex(0);
+    setCurrentRepeat(1);
+    flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
+  };
+
   const fetchWatchedVideos = async () => {
     if (!accessCode) return;
     try {
       const watched = await apiService.getWatchedVideos(accessCode);
-      // Sort by watch date (most recent first or maintain order)
-      setVideos(watched);
+      setVideos(applyOrder(watched, orderMode));
     } catch (error) {
       console.error('Error fetching watched videos:', error);
     } finally {
@@ -238,6 +262,30 @@ export default function ReviewScreen() {
           {/* Control Panel */}
           <View style={styles.controlPanel}>
             <View style={styles.repeatSelector}>
+              <Text style={styles.repeatLabel}>Orden:</Text>
+              <View style={styles.repeatButtons}>
+                <TouchableOpacity
+                  style={[styles.orderBtn, orderMode === 'oldest' && styles.repeatBtnActive]}
+                  onPress={() => changeOrder('oldest')}
+                  disabled={isAutoMode}
+                >
+                  <Text style={[styles.repeatBtnText, orderMode === 'oldest' && styles.repeatBtnTextActive]}>
+                    Antiguos
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.orderBtn, orderMode === 'random' && styles.repeatBtnActive]}
+                  onPress={() => changeOrder('random')}
+                  disabled={isAutoMode}
+                >
+                  <Text style={[styles.repeatBtnText, orderMode === 'random' && styles.repeatBtnTextActive]}>
+                    Aleatorio
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.repeatSelector}>
               <Text style={styles.repeatLabel}>Repetir cada video:</Text>
               <View style={styles.repeatButtons}>
                 {[1, 2, 3].map((count) => (
@@ -263,19 +311,29 @@ export default function ReviewScreen() {
               </View>
             </View>
 
-            <TouchableOpacity
-              style={[styles.startBtn, isAutoMode && styles.stopBtn]}
-              onPress={isAutoMode ? stopAutoReview : startAutoReview}
-            >
-              <Ionicons
-                name={isAutoMode ? 'stop' : 'play'}
-                size={20}
-                color="#fff"
-              />
-              <Text style={styles.startBtnText}>
-                {isAutoMode ? 'Detener' : 'Iniciar Repaso'}
-              </Text>
-            </TouchableOpacity>
+            <View style={styles.actionRow}>
+              {isAutoMode && (
+                <TouchableOpacity
+                  style={styles.pauseBtn}
+                  onPress={() => setIsPlaying(p => !p)}
+                >
+                  <Ionicons name={isPlaying ? 'pause' : 'play'} size={20} color="#fff" />
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                style={[styles.startBtn, isAutoMode && styles.stopBtn]}
+                onPress={isAutoMode ? stopAutoReview : startAutoReview}
+              >
+                <Ionicons
+                  name={isAutoMode ? 'stop' : 'play'}
+                  size={20}
+                  color="#fff"
+                />
+                <Text style={styles.startBtnText}>
+                  {isAutoMode ? 'Detener' : 'Iniciar Repaso'}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Progress */}
@@ -303,8 +361,10 @@ export default function ReviewScreen() {
             showsVerticalScrollIndicator={false}
             onMomentumScrollEnd={(e) => {
               const index = Math.round(e.nativeEvent.contentOffset.y / VIDEO_HEIGHT);
-              if (!isAutoMode) {
+              if (index !== currentIndex) {
+                // Swiping to another video restarts its repeat counter and keeps playing
                 setCurrentIndex(index);
+                setCurrentRepeat(1);
               }
             }}
             getItemLayout={(data, index) => ({
@@ -312,7 +372,6 @@ export default function ReviewScreen() {
               offset: VIDEO_HEIGHT * index,
               index,
             })}
-            scrollEnabled={!isAutoMode}
           />
         </>
       )}
@@ -415,6 +474,22 @@ const styles = StyleSheet.create({
   },
   repeatBtnTextActive: {
     color: '#fff',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pauseBtn: {
+    backgroundColor: '#2196F3',
+    padding: 10,
+    borderRadius: 8,
+  },
+  orderBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#2A2A2A',
   },
   startBtn: {
     flexDirection: 'row',

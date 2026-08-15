@@ -259,10 +259,10 @@ export default function StudentVideos() {
             <Text style={styles.videoCategory}>{item.category}</Text>
           ) : null}{!isLocked ? (
             <React.Fragment>
-              <View style={styles.videoMeta}>{item.subtitles && item.subtitles.length > 0 ? (
+              <View style={styles.videoMeta}>{(item.subtitle_count ?? item.subtitles?.length ?? 0) > 0 ? (
                   <View style={styles.subtitleBadge}>
                     <Ionicons name="text" size={12} color="#4CAF50" />
-                    <Text style={styles.subtitleCount}>{item.subtitles.length} segmentos</Text>
+                    <Text style={styles.subtitleCount}>{item.subtitle_count ?? item.subtitles?.length ?? 0} segmentos</Text>
                   </View>
                 ) : null}{item.watched_count && item.watched_count > 0 ? (
                   <View style={styles.watchCountBadge}>

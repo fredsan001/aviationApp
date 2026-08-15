@@ -14,6 +14,7 @@ export interface Video {
   video_filename: string;
   duration: number;
   subtitles: Subtitle[];
+  subtitle_count?: number;
   created_at: string;
   is_processing: boolean;
   processing_status: string;

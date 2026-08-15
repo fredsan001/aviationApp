@@ -1,0 +1,28 @@
+{
+  "summary": "Iteration 9 — Retest of profile.tsx crash fix + 'Cambiar Código de Acceso' flow. ALL 4 requested frontend flows PASSED. (1) Login AEROREVIEW -> tap Perfil: renders WITHOUT red screen, avatar 'AR', name 'Apple Review Demo', code 'AEROREVIEW', green chip 'Membresía sin vencimiento' visible. No ReferenceError in console. (2) 'Cambiar Código de Acceso' menu item visible (swap-horizontal icon, orange) between Favoritos and Ayuda; tap opens modal with 'NUEVO CÓDIGO' TextInput. Entered TESTSTU1 -> Cambiar -> session switched: header/profile now shows 'Test Student' (avatar 'TS'), code chip 'TESTSTU1', still 'Membresía sin vencimiento'. (3) Entered WRONGCODE -> Cambiar -> inline error 'Código inválido o expirado.' rendered in red, modal remained open (401 from backend as expected). (4) Regression: logout button 'Cerrar Sesión' (testID=logout-button) and 'Eliminar Cuenta y Datos' (testID=delete-account-button) both still render on Perfil for AEROREVIEW and TESTSTU1. Cleanup: PUT /api/access-codes/b4d5a1c9-.../release-device on TESTSTU1 (already None; confirmed clean). No accounts deleted. State declarations (membershipDaysLeft, setAccessCode destructure, all 4 change-code useState hooks lines 22-29) and menuItems entry (line 186 swap-horizontal 'Cambiar Código de Acceso') verified present in profile.tsx. Non-blocking RN Web warnings still present: 'shadow* deprecated -> boxShadow' and 'props.pointerEvents deprecated' (reported in iter 8 already).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "shadow* style props", "issue": "Console warning: '\"shadow*\" style props are deprecated. Use \"boxShadow\".' Still present across the app (already reported in iteration 8)."},
+      {"component": "pointerEvents prop", "issue": "Console warning: 'props.pointerEvents is deprecated. Use style.pointerEvents.' Still present (already reported in iteration 8)."}
+    ]
+  },
+  "test_report_links": ["/tmp/04_perfil.png (AEROREVIEW perfil no crash)", "/tmp/06_invalid_error.png (invalid WRONGCODE inline error)", "/tmp/07_after_switch.png (TESTSTU1 Test Student session)"],
+  "action_items": [
+    "OPTIONAL: Migrate deprecated shadow*/pointerEvents props to boxShadow/style.pointerEvents to silence RN Web console warnings (carried over from iter 8; non-blocking)."
+  ],
+  "critical_code_review_comments": [
+    "profile.tsx is now 706 lines — slightly over the 700-line threshold. Extract ChangeCodeModal and HelpModal into their own components in a follow-up.",
+    "profile.tsx handleChangeCode swallows non-DEVICE_BLOCKED/ACCOUNT_INACTIVE backend messages under generic 'Código inválido o expirado.' — acceptable for UX but consider surfacing real backend detail in dev builds."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "n/a (frontend-only retest)", "frontend": "100% (4/4 requested flows)"},
+  "seed_data_creation": "None. Only cleanup: PUT /api/access-codes/b4d5a1c9-bd73-4f94-b17c-c87ccb5e9ee8/release-device (TESTSTU1) — response 'Device released successfully'. Confirmed TESTSTU1.device_id=None afterward.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 8 blocker (profile.tsx ReferenceError) is fully resolved. All 4 requested retest flows passed cleanly. Perfil tab is stable for both AEROREVIEW (demo, no device lock) and TESTSTU1 (device-locked, currently released). TESTSTU1 device_id is None after cleanup so future testing agents can log in with either code without device-lock friction.",
+  "rca_of_issue": "N/A — retest confirmed fix. Main agent's fix (added `membershipDaysLeft, setAccessCode` to useAppStore destructure at line 22, added 4 change-code useState hooks at lines 26-29, added menuItems entry at line 186 with onPress that opens the modal) works correctly end-to-end."
+}

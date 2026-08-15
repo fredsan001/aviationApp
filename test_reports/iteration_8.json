@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 8 — Object Storage migration + 6 features. Backend 5/5 PASSED. Frontend 4/5 flows PASSED, but Perfil (Student profile) tab CRASHES with 'membershipDaysLeft is not defined' (blocks feature 5 entirely). Verified: (1) Object Storage restore: renamed local file on video d9d4422a…, hit /stream (Range 0-1023) → 206 video/mp4 AND file re-materialized on disk with correct storage_path.name; DB video_filename updated to restored name. (2) POST /api/videos with small MP4 (lavfi, auto_transcribe=false) sets storage_path='aeroenglish/videos/<uuid>.mp4' — DELETEd after. (3) GET /api/videos returns subtitle_count 13/3/9/6/12 for the 5 real videos. (4) ?category=APP → 'TWR comm' via secondary; ?category=TWR → 4 videos incl 'TWR La Guardia' (primary ADNORMAL SITUATIONS, secondary TWR). (5) Admin → Manage Videos: cards show real subtitle counts (13/3/9/6/12) and blue play icon opens /student/player with correct title/duration/segments (H.264 decode error in <video> is Chromium codec limitation — ignored per instructions). (6) Student home shows segment badges '13/3/9/6/12 segmentos'. (7) Modo Repaso: 'Orden: Antiguos | Aleatorio' selector present, Iniciar Repaso starts auto mode, blue pause/play button appears next to 'Detener'. CRITICAL frontend bug in student/(tabs)/profile.tsx blocks membership chip AND 'Cambiar Código de Acceso' modal. Cleanup: no .bak files, no TEST_ videos, 5 real videos untouched, AEROREVIEW seeded progress deleted; TESTSTU1 not exercised (avoided device lock as instructed).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/student/(tabs)/profile.tsx", "issue": "ReferenceError: 'membershipDaysLeft is not defined' at line 219 crashes the entire Perfil tab. Variable is used at 219/224/228/230-234 but never declared. Missing useState declarations for: membershipDaysLeft, newCode/setNewCode, changeCodeVisible/setChangeCodeVisible, changingCode/setChangingCode, changeCodeError/setChangeCodeError. useAppStore() also does not destructure setAccessCode which handleChangeCode calls.", "testID": "n/a", "priority": "CRITICAL"},
+      {"component": "app/student/(tabs)/profile.tsx", "issue": "No UI entry point calls setChangeCodeVisible(true) — the 'Cambiar Código de Acceso' modal exists (lines 302-345) but is unreachable. menuItems (lines 173-195) contains only Favoritos/Ayuda/Acerca de. Feature 5 is not user-accessible.", "testID": "n/a", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Student profile membership + change code (feature 5)", "issue": "Entire tab throws before render; user can't reach modal even if it existed. Verify verifyAccessCode + setAccessCode wiring once state hooks are added.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "Admin Manage Videos action buttons", "issues": ["Play/eye/pencil/refresh/trash TouchableOpacity have NO testID — hard to target from tests. Please add testID like `video-action-play-${id}`, etc."]},
+      {"screen": "Student review.tsx", "issues": ["Order buttons (Antiguos/Aleatorio), Iniciar Repaso, and pause button lack testID. Add e.g. `review-order-oldest`, `review-order-random`, `review-start-btn`, `review-pause-btn`."]}
+    ],
+    "react_native_issues": [
+      {"component": "shadow* style props", "issue": "Console warning: '\"shadow*\" style props are deprecated. Use \"boxShadow\".' — appears across the app. Migrate to boxShadow (RN 0.76+/web)."},
+      {"component": "pointerEvents prop", "issue": "Console warning: 'props.pointerEvents is deprecated. Use style.pointerEvents.' Move from prop to style."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration8_object_storage.py",
+    "/app/test_reports/pytest/iteration_8_results.xml"
+  ],
+  "action_items": [
+    "CRITICAL: Fix /app/frontend/app/student/(tabs)/profile.tsx — add missing state declarations: `const [membershipDaysLeft, setMembershipDaysLeft] = useState<number|null>(null);` (compute from days_remaining returned by verify or a new /api/access-codes/{code}/membership endpoint), `const [changeCodeVisible, setChangeCodeVisible] = useState(false); const [newCode, setNewCode] = useState(''); const [changingCode, setChangingCode] = useState(false); const [changeCodeError, setChangeCodeError] = useState('');` and destructure `setAccessCode` from useAppStore.",
+    "CRITICAL: Add 'Cambiar Código de Acceso' entry to menuItems with `onPress: () => setChangeCodeVisible(true)` (feature 5 currently unreachable).",
+    "Compute membershipDaysLeft on mount — AEROREVIEW has no expiry so days_remaining should be null → chip renders 'Membresía sin vencimiento'. Store this on login (verifyAccessCode already returns days_remaining per profile.tsx line 103) — persist it in appStore.",
+    "Add testIDs on Manage Videos action row and Review screen controls (see design_issues).",
+    "Migrate deprecated shadow*/pointerEvents props to boxShadow/style.pointerEvents to silence RN Web warnings."
+  ],
+  "critical_code_review_comments": [
+    "profile.tsx (696 lines) is close to the 700-line split threshold. Consider extracting the ChangeCodeModal into its own component.",
+    "profile.tsx handleChangeCode uses setAccessCode(code, name, days) — the app store must expose that signature. Verify src/store/appStore.ts.",
+    "resolve_video_file (server.py L730-763) writes the full restored file (blocking) inside a request handler — for large videos this can stall the event loop before Range serving. Consider streaming from storage or making the restore async in background while returning 202 or the first available bytes."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration8_object_storage.py"],
+  "success_rate": {"backend": "100% (5/5)", "frontend": "80% (4/5 flows verified; Perfil crash blocks feature 5)"},
+  "seed_data_creation": "Seeded 2 user_progress rows for AEROREVIEW (video ids d9d4422a…, a710f682…) via POST /api/progress to populate Modo Repaso, then DELETED afterwards via direct Mongo delete_many (0 residual). Upload test: 1 TEST_ MP4 uploaded and DELETEd — no leftovers in /app/backend/uploads.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend Object Storage restore, upload storage_path, subtitle_count aggregation, and multi-category filter are all confirmed. Admin play button, student segment badges, and Modo Repaso Antiguos/Aleatorio + pause + Detener are confirmed working via Playwright. The one blocker is profile.tsx crash — retest Perfil membership chip + 'Cambiar Código de Acceso' modal + TESTSTU1 switch flow after main agent adds the missing state + menu entry (remember to release TESTSTU1 device via PUT /api/access-codes/{id}/release-device after switching). Do NOT run real Whisper transcriptions; do NOT delete AEROREVIEW/TESTSTU1 or the 5 real videos.",
+  "rca_of_issue": "profile.tsx: main agent added the membership chip render + Change Code modal JSX and the handleChangeCode handler, but forgot to declare the corresponding useState hooks and the computed `membershipDaysLeft` value, and forgot to wire a menuItem to open the modal. React throws ReferenceError on first render because line 219 evaluates `membershipDaysLeft !== null` against an undefined identifier (no `let membershipDaysLeft` in scope). Reproduction: login with AEROREVIEW → tap Perfil tab → red screen with ReferenceError. Mitigation: add the state declarations, compute days from appStore (verifyAccessCode returns days_remaining), and push a 'Cambiar Código de Acceso' item into menuItems with `onPress: () => setChangeCodeVisible(true)`."
+}
