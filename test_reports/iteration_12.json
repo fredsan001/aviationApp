@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 12 — full-stack verification of 4 UI/backend changes. BACKEND: 6/6 pytest tests PASS against production URL for POST /api/access-codes/change-own. Happy path: TESTSTU1 → temp code → verified via /verify (old code 401, new code 200), then restored back to TESTSTU1 and its device binding released. Validation errors all return the specified detail strings: CODES_MISMATCH (422), INVALID_FORMAT (422), SAME_CODE (422), CODE_TAKEN (409, AEROREVIEW), wrong current code (401). FRONTEND (Expo web preview, 390x844): (1) Login → 'Ver Video Introductorio' modal: header title 'Video Introductorio' is centered, X close visible, three control buttons -10s, +10s, Rotar are all present; NO title text below the video; Rotar tap does not crash on web (screen-orientation lock silently no-ops as intended). (2) TESTSTU1 login → Profile → 'Cambiar Clave de Acceso': modal opens with TWO inputs (placeholders NUEVA CLAVE + CONFIRMAR NUEVA CLAVE); entering mismatched codes and tapping 'Cambiar' displays inline error 'Los códigos no coinciden. Verifica ambos campos.' No code was actually changed from the UI (cancelled). (3) Review screen (AEROREVIEW → seeded 1 watched video → Repaso button on home → /student/review): control panel is laid out exactly as spec — 'Orden:' selector (Antiguos/Aleatorio) at x=16,y=139 and 'Repetir cada video:' selector (1x/2x/3x) at x=203,y=139 share the same row with no horizontal overlap; 'Iniciar Repaso' button sits on its own row below at y=227. FlatList uses onLayout-measured height so video cards fill the viewport (paging snaps to full cards, no half-visible windows). (4) Video library home renders 'NUEVO' badge on the recent-and-not-completed video (TWR La Guardia) with no crash. State restored: seeded AEROREVIEW progress deleted, TESTSTU1 device binding released, TESTSTU1 code intact and is_active=true.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration12_change_own_code.py",
+    "/app/test_reports/pytest/iteration_12_results.xml"
+  ],
+  "action_items": [
+    "None required — all 4 requested features verified working end-to-end in production.",
+    "OPTIONAL: consider adding testID props to the change-code modal inputs and buttons (input-new-code, input-confirm-code, change-code-confirm-btn, change-code-cancel-btn) to make future automated tests less brittle (we selected by placeholder text this iteration, which worked).",
+    "OPTIONAL: add testIDs on the review-screen control panel (order-oldest, order-random, repeat-1x/2x/3x, start-review-btn) for the same reason."
+  ],
+  "critical_code_review_comments": [
+    "backend/server.py:1136 change_own_access_code — clean implementation: uppercased inputs, strict format regex [A-Z0-9-]{4,12}, generic 409 on collision (no enumeration), device-binding check respects is_demo bypass, and denormalized references in user_progress/listening_test_results/login_history are re-keyed atomically after the code change. Good coverage.",
+    "frontend/app/index.tsx:26 IntroVideoView — expo-video useVideoPlayer + seekBy(±10) is correct API; onToggleRotate hosts the expo-screen-orientation call in the parent and is safely wrapped in try/catch (per task note web is a no-op). Modal header title is centered and the redundant title-below-video was successfully removed.",
+    "frontend/app/student/review.tsx:361 — FlatList height now measured via onLayout on the listWrapper; getItemLayout uses that same itemHeight, so pagingEnabled snaps to complete cards. This fully addresses the misaligned-video-windows bug from the request.",
+    "frontend/app/student/(tabs)/index.tsx:194-198 — NUEVO badge gate is now (published_at||created_at within 7d) AND !completed (checked via both item.completed and progressMap). Correct.",
+    "server.py is still 2756 lines (soft cap 700). Prior iterations recommended splitting ATC endpoints into a router module — carry-over recommendation."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration12_change_own_code.py (new — 6 pytest tests for POST /api/access-codes/change-own; auto-restore fixture guarantees TESTSTU1 is put back even on test failure)"
+  ],
+  "success_rate": {"backend": "100% (6/6 tests passed)", "frontend": "100% (4/4 UI flows verified)"},
+  "seed_data_creation": "Temporarily seeded 1 user_progress row for AEROREVIEW (video d9d4422a-161e-4a1b-b0bd-357c31f86d68, watched_count=1) to unlock the Repaso home button; that row was DELETED at the end of testing. During pytest the code TESTSTU1 was briefly renamed to TESTTMP<n> and restored; device binding introduced by pytest was released via PUT /api/access-codes/{id}/release-device. Final DB state: TESTSTU1 is_active=true, registered_device_id=null; AEROREVIEW is_active=true, no progress rows.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "For POST /api/access-codes/change-own regression, reuse /app/backend/tests/test_iteration12_change_own_code.py — its fixture guarantees TESTSTU1 restoration. If you need to reach the Review (Repaso) screen for UI testing, note that the Repaso button on /student home is only rendered when watchedVideoIds.size > 0. Either seed a user_progress row (POST /api/progress/{access_code}/{video_id} with {\"watched_count\":1}) or actually play a video first, and remember to clean up after. The web preview does not persist expo SecureStore across page.goto() reloads reliably — use in-app navigation (clicking the Repaso link) instead of page.goto('/student/review'). expo-screen-orientation is a no-op on web (wrapped in try/catch), so 'Rotar' button verification is limited to 'renders + does not crash'.",
+  "rca_of_issue": "N/A — no bugs found. All four fixes described in the review request are implemented correctly and behave as specified. Minor housekeeping: TESTSTU1 device binding got re-registered during UI login in test #2 (Profile modal), which triggered a DEVICE_BLOCKED response on the subsequent Review-screen test run; resolved by calling PUT /api/access-codes/{id}/release-device and switching to AEROREVIEW (demo, not device-locked) for the Review UI check. This is expected device-locking behavior, not a bug."
+}

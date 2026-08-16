@@ -191,9 +191,11 @@ export default function StudentVideos() {
     const isWatched = watchedVideoIds.has(item.id) || (item.watched_count && item.watched_count > 0);
     const isReady = item.ready_for_evaluation || progressMap.get(item.id)?.ready_for_evaluation;
     
-    // "Recently added" badge: published (or created) within the last 7 days
+    // "NUEVO" badge: published (or created) within the last 7 days AND not fully watched yet
     const newRefDate = item.published_at || item.created_at;
-    const isNew = !!newRefDate && (Date.now() - new Date(newRefDate).getTime()) < 7 * 24 * 3600 * 1000;
+    const isCompleted = item.completed || progressMap.get(item.id)?.completed;
+    const isNew = !!newRefDate && !isCompleted &&
+      (Date.now() - new Date(newRefDate).getTime()) < 7 * 24 * 3600 * 1000;
     
     // Path mode: Check if video is unlocked
     // First video is always unlocked, others require previous video to be watched

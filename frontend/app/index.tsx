@@ -19,10 +19,21 @@ import { router } from 'expo-router';
 import { useAppStore } from '../src/store/appStore';
 import { apiService } from '../src/utils/api';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Application from 'expo-application';
 import * as SecureStore from 'expo-secure-store';
 
-const IntroVideoView = ({ uri, shouldPlay }: { uri: string; shouldPlay: boolean }) => {
+const IntroVideoView = ({
+  uri,
+  shouldPlay,
+  isLandscape,
+  onToggleRotate,
+}: {
+  uri: string;
+  shouldPlay: boolean;
+  isLandscape: boolean;
+  onToggleRotate: () => void;
+}) => {
   const player = useVideoPlayer(uri);
 
   useEffect(() => {
@@ -34,12 +45,38 @@ const IntroVideoView = ({ uri, shouldPlay }: { uri: string; shouldPlay: boolean 
   }, [shouldPlay, player]);
 
   return (
-    <VideoView
-      player={player}
-      style={styles.introVideoPlayer}
-      nativeControls
-      contentFit="contain"
-    />
+    <View style={isLandscape ? styles.introVideoAreaLandscape : undefined}>
+      <VideoView
+        player={player}
+        style={isLandscape ? styles.introVideoPlayerLandscape : styles.introVideoPlayer}
+        nativeControls
+        contentFit="contain"
+      />
+      <View style={styles.introControlsRow}>
+        <TouchableOpacity
+          style={styles.introControlBtn}
+          onPress={() => player.seekBy(-10)}
+        >
+          <Ionicons name="play-back" size={20} color="#fff" />
+          <Text style={styles.introControlText}>-10s</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.introControlBtn}
+          onPress={() => player.seekBy(10)}
+        >
+          <Text style={styles.introControlText}>+10s</Text>
+          <Ionicons name="play-forward" size={20} color="#fff" />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.introControlBtn} onPress={onToggleRotate}>
+          <Ionicons
+            name={isLandscape ? 'phone-portrait-outline' : 'phone-landscape-outline'}
+            size={20}
+            color="#fff"
+          />
+          <Text style={styles.introControlText}>Rotar</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
   );
 };
 
@@ -81,6 +118,30 @@ export default function HomeScreen() {
   const [autoLogging, setAutoLogging] = useState(true); // Show loading while checking saved code
   const [introVideo, setIntroVideo] = useState<any>(null);
   const [showIntroModal, setShowIntroModal] = useState(false);
+  const [introLandscape, setIntroLandscape] = useState(false);
+
+  const toggleIntroRotate = async () => {
+    try {
+      if (introLandscape) {
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
+      } else {
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
+      }
+    } catch {
+      // Web/preview: orientation lock unsupported, still toggle layout
+    }
+    setIntroLandscape(v => !v);
+  };
+
+  const closeIntroModal = async () => {
+    setShowIntroModal(false);
+    if (introLandscape) {
+      setIntroLandscape(false);
+      try {
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
+      } catch {}
+    }
+  };
   const [errorModal, setErrorModal] = useState<{visible: boolean; title: string; message: string}>({
     visible: false,
     title: '',
@@ -419,23 +480,24 @@ export default function HomeScreen() {
         visible={showIntroModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowIntroModal(false)}
+        onRequestClose={closeIntroModal}
       >
         <View style={styles.introModalOverlay}>
-          <View style={styles.introModalContent}>
+          <View style={[styles.introModalContent, introLandscape && styles.introModalContentLandscape]}>
             <View style={styles.introModalHeader}>
               <Text style={styles.introModalTitle}>Video Introductorio</Text>
-              <TouchableOpacity onPress={() => setShowIntroModal(false)}>
+              <TouchableOpacity style={styles.introCloseBtn} onPress={closeIntroModal}>
                 <Ionicons name="close" size={28} color="#fff" />
               </TouchableOpacity>
             </View>
             {introVideo && (
-              <View style={styles.introVideoContainer}>
+              <View style={[styles.introVideoContainer, introLandscape && { flex: 1 }]}>
                 <IntroVideoView
                   uri={`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/videos/${introVideo.id}/stream`}
                   shouldPlay={showIntroModal}
+                  isLandscape={introLandscape}
+                  onToggleRotate={toggleIntroRotate}
                 />
-                <Text style={styles.introVideoTitle}>{introVideo.title}</Text>
               </View>
             )}
           </View>
@@ -688,9 +750,16 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
   },
+  introModalContentLandscape: {
+    width: '100%',
+    maxWidth: undefined,
+    height: '100%',
+    borderRadius: 0,
+    justifyContent: 'center',
+  },
   introModalHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
     borderBottomWidth: 1,
@@ -700,20 +769,51 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 18,
     fontWeight: '600',
+    textAlign: 'center',
+  },
+  introCloseBtn: {
+    position: 'absolute',
+    right: 12,
+    padding: 4,
   },
   introVideoContainer: {
     width: '100%',
+  },
+  introVideoAreaLandscape: {
+    flex: 1,
+    justifyContent: 'center',
   },
   introVideoPlayer: {
     width: '100%',
     aspectRatio: 16 / 9,
     backgroundColor: '#000',
   },
-  introVideoTitle: {
+  introVideoPlayerLandscape: {
+    width: '100%',
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  introControlsRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 14,
+    paddingVertical: 12,
+    backgroundColor: '#1E1E1E',
+  },
+  introControlBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#2A2A2A',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    minHeight: 44,
+  },
+  introControlText: {
     color: '#fff',
-    fontSize: 14,
-    padding: 12,
-    textAlign: 'center',
+    fontSize: 13,
+    fontWeight: '600',
   },
   // Auto Login Styles
   autoLoginContainer: {

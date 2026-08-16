@@ -77,3 +77,10 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - ✅ `apply_radio_effect` reescrito en `/app/backend/server.py`: spectral matching FFT (numpy) al perfil promedio medido, tanh drive (saturación transmisor), flutter AM sutil, nivelación a -11 dBFS, estática espectralmente moldeada a -19 dB con pads de 150ms, squelch bursts inicio/fin. pydub eliminado de esta ruta (numpy + wave + ffmpeg CLI de imageio_ffmpeg; NO usar ffprobe del sistema).
 - Resultado e2e con TTS real: error medio de bandas 2.1 dB vs perfil real, crest 13.7–14.0, SNR 18. Testing agent iteración 11: 11/11 PASS backend, sin regresiones en /api/atc/* ni /api/videos.
 - ⏳ Pendiente: confirmación perceptual del usuario escuchando en la app. Producción requiere redeploy.
+
+## Iteración 12 (4 mejoras UI/UX + cambio de clave propio)
+- ✅ Repaso: fix layout — items del FlatList ahora usan la altura medida del viewport (onLayout) para que el paging alinee; panel de controles reestructurado (Orden + Repetir en fila, botón Iniciar abajo, sin solapamiento).
+- ✅ Video introductorio: título inferior eliminado, título de header centrado, botones -10s/+10s (player.seekBy) y "Rotar" (expo-screen-orientation, instalado; no-op en web con try/catch).
+- ✅ Badge NUEVO: solo se muestra si el video es <7 días Y no está completado (progressMap.completed).
+- ✅ Cambiar Clave de Acceso (perfil): ya no cambia de cuenta — el alumno cambia SU PROPIA clave. Nuevo endpoint POST /api/access-codes/change-own (validaciones: match, formato 4-12 alfanumérico/guión, unicidad 409, inactivo 403, device binding) y re-keying de user_progress/listening_test_results/login_history. Modal con dos inputs (nueva + confirmar). Playbook de integration_expert consultado.
+- Testing agent iteración 12: backend 6/6 + frontend 4/4 PASS. TESTSTU1 restaurado.

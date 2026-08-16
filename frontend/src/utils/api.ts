@@ -113,6 +113,15 @@ export const apiService = {
     const response = await api.post('/access-codes/verify', { code, device_id: deviceId });
     return response.data;
   },
+  changeOwnAccessCode: async (currentCode: string, newCode: string, confirmNewCode: string, deviceId?: string) => {
+    const response = await api.post('/access-codes/change-own', {
+      current_code: currentCode,
+      new_code: newCode,
+      confirm_new_code: confirmNewCode,
+      device_id: deviceId,
+    });
+    return response.data;
+  },
   toggleVideoPublish: async (id: string) => {
     const response = await api.put(`/videos/${id}/toggle-publish`);
     return response.data;

@@ -25,6 +25,7 @@ export default function ProfileScreen() {
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [changeCodeVisible, setChangeCodeVisible] = useState(false);
   const [newCode, setNewCode] = useState('');
+  const [confirmCode, setConfirmCode] = useState('');
   const [changingCode, setChangingCode] = useState(false);
   const [changeCodeError, setChangeCodeError] = useState('');
 
@@ -92,34 +93,53 @@ export default function ProfileScreen() {
 
   const handleChangeCode = async () => {
     const code = newCode.trim().toUpperCase();
-    if (!code) return;
+    const confirm = confirmCode.trim().toUpperCase();
+    if (!code || !accessCode) return;
+    if (code !== confirm) {
+      setChangeCodeError('Los códigos no coinciden. Verifica ambos campos.');
+      return;
+    }
+    if (!/^[A-Z0-9-]{4,12}$/.test(code)) {
+      setChangeCodeError('Usa de 4 a 12 letras, números o guiones.');
+      return;
+    }
     setChangingCode(true);
     setChangeCodeError('');
     try {
       const deviceId = await getStoredDeviceId();
-      const result = await apiService.verifyAccessCode(code, deviceId);
+      const result = await apiService.changeOwnAccessCode(accessCode, code, confirm, deviceId);
       // Save the new code for auto-login
       if (Platform.OS === 'web') {
-        localStorage.setItem('saved_access_code', code);
+        localStorage.setItem('saved_access_code', result.access_code);
       } else {
-        await SecureStore.setItemAsync('saved_access_code', code);
+        await SecureStore.setItemAsync('saved_access_code', result.access_code);
       }
-      setAccessCode(code, result.client_name, result.days_remaining ?? null);
+      setAccessCode(result.access_code, clientName, membershipDaysLeft);
       setChangeCodeVisible(false);
       setNewCode('');
+      setConfirmCode('');
+      const msg = `Tu nueva clave es: ${result.access_code}\nGuárdala en un lugar seguro.`;
       if (Platform.OS === 'web') {
-        window.alert(`Código cambiado. ¡Bienvenido, ${result.client_name}!`);
+        window.alert(`Clave cambiada. ${msg}`);
       } else {
-        Alert.alert('Código Cambiado', `¡Bienvenido, ${result.client_name}!`);
+        Alert.alert('Clave Cambiada', msg);
       }
     } catch (error: any) {
       const detail = error.response?.data?.detail || '';
-      if (detail.includes('DEVICE_BLOCKED')) {
-        setChangeCodeError('Ese código está registrado en otro dispositivo. Contacta al administrador.');
+      if (detail.includes('CODE_TAKEN')) {
+        setChangeCodeError('Ese código no puede usarse. Elige otro diferente.');
+      } else if (detail.includes('SAME_CODE')) {
+        setChangeCodeError('La nueva clave debe ser diferente a la actual.');
+      } else if (detail.includes('CODES_MISMATCH')) {
+        setChangeCodeError('Los códigos no coinciden.');
+      } else if (detail.includes('INVALID_FORMAT')) {
+        setChangeCodeError('Usa de 4 a 12 letras, números o guiones.');
+      } else if (detail.includes('DEVICE_BLOCKED')) {
+        setChangeCodeError('Dispositivo no autorizado. Contacta al administrador.');
       } else if (detail.includes('ACCOUNT_INACTIVE')) {
-        setChangeCodeError('Ese código está inactivo. Contacta al administrador.');
+        setChangeCodeError('Tu cuenta está inactiva. Contacta al administrador.');
       } else {
-        setChangeCodeError('Código inválido o expirado.');
+        setChangeCodeError('No se pudo cambiar la clave. Intenta de nuevo.');
       }
     } finally {
       setChangingCode(false);
@@ -183,11 +203,11 @@ export default function ProfileScreen() {
       onPress: () => router.push('/student/favorites'),
     },
     {
-      icon: 'swap-horizontal',
-      title: 'Cambiar Código de Acceso',
-      subtitle: 'Usar un código diferente',
+      icon: 'key',
+      title: 'Cambiar Clave de Acceso',
+      subtitle: 'Cambia tu clave por una nueva',
       color: '#FF9800',
-      onPress: () => { setChangeCodeError(''); setNewCode(''); setChangeCodeVisible(true); },
+      onPress: () => { setChangeCodeError(''); setNewCode(''); setConfirmCode(''); setChangeCodeVisible(true); },
     },
     {
       icon: 'help-circle',
@@ -318,15 +338,25 @@ export default function ProfileScreen() {
       >
         <View style={styles.changeCodeOverlay}>
           <View style={styles.changeCodeContent}>
-            <Text style={styles.changeCodeTitle}>Cambiar Código de Acceso</Text>
+            <Text style={styles.changeCodeTitle}>Cambiar Clave de Acceso</Text>
             <Text style={styles.changeCodeSubtitle}>
-              Ingresa tu nuevo código. Tu sesión cambiará a la cuenta de ese código.
+              Crea una nueva clave personal para tu cuenta. Tu progreso y membresía se mantienen.
             </Text>
             <TextInput
               style={styles.changeCodeInput}
               value={newCode}
               onChangeText={(t) => { setNewCode(t); setChangeCodeError(''); }}
-              placeholder="NUEVO CÓDIGO"
+              placeholder="NUEVA CLAVE"
+              placeholderTextColor="#555"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={12}
+            />
+            <TextInput
+              style={styles.changeCodeInput}
+              value={confirmCode}
+              onChangeText={(t) => { setConfirmCode(t); setChangeCodeError(''); }}
+              placeholder="CONFIRMAR NUEVA CLAVE"
               placeholderTextColor="#555"
               autoCapitalize="characters"
               autoCorrect={false}
@@ -343,9 +373,9 @@ export default function ProfileScreen() {
                 <Text style={styles.changeCodeCancelText}>Cancelar</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.changeCodeConfirmBtn, (!newCode.trim() || changingCode) && { opacity: 0.5 }]}
+                style={[styles.changeCodeConfirmBtn, (!newCode.trim() || !confirmCode.trim() || changingCode) && { opacity: 0.5 }]}
                 onPress={handleChangeCode}
-                disabled={!newCode.trim() || changingCode}
+                disabled={!newCode.trim() || !confirmCode.trim() || changingCode}
               >
                 {changingCode ? (
                   <ActivityIndicator size="small" color="#fff" />
@@ -599,6 +629,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 16,
     paddingVertical: 14,
+    marginBottom: 10,
     color: '#fff',
     fontSize: 18,
     letterSpacing: 3,

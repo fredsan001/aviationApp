@@ -1127,6 +1127,55 @@ async def verify_access_code(verify: AccessCodeVerify):
     
     return {"valid": True, "client_name": code['client_name'], "days_remaining": days_remaining}
 
+class ChangeOwnCodeRequest(BaseModel):
+    current_code: str
+    new_code: str
+    confirm_new_code: str
+    device_id: Optional[str] = None
+
+@api_router.post("/access-codes/change-own")
+async def change_own_access_code(body: ChangeOwnCodeRequest):
+    """Student self-service: change their own access code to a new one.
+    All related data (progress, test history) is re-keyed to the new code."""
+    import re as _re
+    current = body.current_code.strip().upper()
+    new_code = body.new_code.strip().upper()
+    confirm = body.confirm_new_code.strip().upper()
+
+    if new_code != confirm:
+        raise HTTPException(status_code=422, detail="CODES_MISMATCH: Los códigos no coinciden")
+    if not _re.fullmatch(r"[A-Z0-9-]{4,12}", new_code):
+        raise HTTPException(status_code=422, detail="INVALID_FORMAT: Usa 4-12 letras, números o guiones")
+    if new_code == current:
+        raise HTTPException(status_code=422, detail="SAME_CODE: El nuevo código debe ser diferente")
+
+    account = await db.access_codes.find_one({"code": current})
+    if not account:
+        raise HTTPException(status_code=401, detail="Código actual inválido")
+    if not account.get("is_active"):
+        raise HTTPException(status_code=403, detail="ACCOUNT_INACTIVE: Tu cuenta está inactiva")
+    # Keep device binding: same bound device must make the change
+    registered_device = account.get("registered_device_id")
+    if body.device_id and registered_device and registered_device != body.device_id and not account.get("is_demo"):
+        raise HTTPException(status_code=403, detail="DEVICE_BLOCKED: Dispositivo no autorizado")
+
+    # Uniqueness (generic error, no enumeration detail)
+    if await db.access_codes.find_one({"code": new_code}):
+        raise HTTPException(status_code=409, detail="CODE_TAKEN: Ese código no puede usarse, elige otro")
+
+    result = await db.access_codes.update_one(
+        {"code": current, "is_active": True},
+        {"$set": {"code": new_code, "code_changed_at": datetime.utcnow()}}
+    )
+    if result.modified_count != 1:
+        raise HTTPException(status_code=401, detail="No se pudo cambiar el código")
+
+    # Re-key all denormalized references
+    for coll in (db.user_progress, db.listening_test_results, db.login_history):
+        await coll.update_many({"access_code": current}, {"$set": {"access_code": new_code}})
+
+    return {"ok": True, "access_code": new_code, "client_name": account.get("client_name")}
+
 class CodeExpiryUpdate(BaseModel):
     days: Optional[int] = None
 

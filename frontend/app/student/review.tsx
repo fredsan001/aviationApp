@@ -80,6 +80,8 @@ export default function ReviewScreen() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isAutoMode, setIsAutoMode] = useState(false);
   const [orderMode, setOrderMode] = useState<'oldest' | 'random'>('oldest');
+  const [listHeight, setListHeight] = useState(0);
+  const itemHeight = listHeight || VIDEO_HEIGHT;
   
   const flatListRef = useRef<FlatList>(null);
   const videoPlayersRef = useRef<{ [key: string]: VideoPlayer | null }>({});
@@ -186,7 +188,7 @@ export default function ReviewScreen() {
     const videoUrl = apiService.getVideoStreamUrl(item.id);
 
     return (
-      <View style={styles.videoContainer}>
+      <View style={[styles.videoContainer, { height: itemHeight }]}>
         <View style={styles.videoHeader}>
           <View style={styles.videoNumberBadge}>
             <Text style={styles.videoNumber}>{index + 1}</Text>
@@ -261,9 +263,10 @@ export default function ReviewScreen() {
         <>
           {/* Control Panel */}
           <View style={styles.controlPanel}>
-            <View style={styles.repeatSelector}>
-              <Text style={styles.repeatLabel}>Orden:</Text>
-              <View style={styles.repeatButtons}>
+            <View style={styles.selectorsRow}>
+              <View style={styles.repeatSelector}>
+                <Text style={styles.repeatLabel}>Orden:</Text>
+                <View style={styles.repeatButtons}>
                 <TouchableOpacity
                   style={[styles.orderBtn, orderMode === 'oldest' && styles.repeatBtnActive]}
                   onPress={() => changeOrder('oldest')}
@@ -310,6 +313,7 @@ export default function ReviewScreen() {
                 ))}
               </View>
             </View>
+            </View>
 
             <View style={styles.actionRow}>
               {isAutoMode && (
@@ -352,27 +356,32 @@ export default function ReviewScreen() {
           )}
 
           {/* Video List */}
-          <FlatList
-            ref={flatListRef}
-            data={videos}
-            renderItem={renderVideo}
-            keyExtractor={(item) => item.id}
-            pagingEnabled
-            showsVerticalScrollIndicator={false}
-            onMomentumScrollEnd={(e) => {
-              const index = Math.round(e.nativeEvent.contentOffset.y / VIDEO_HEIGHT);
-              if (index !== currentIndex) {
-                // Swiping to another video restarts its repeat counter and keeps playing
-                setCurrentIndex(index);
-                setCurrentRepeat(1);
-              }
-            }}
-            getItemLayout={(data, index) => ({
-              length: VIDEO_HEIGHT,
-              offset: VIDEO_HEIGHT * index,
-              index,
-            })}
-          />
+          <View
+            style={styles.listWrapper}
+            onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
+          >
+            <FlatList
+              ref={flatListRef}
+              data={videos}
+              renderItem={renderVideo}
+              keyExtractor={(item) => item.id}
+              pagingEnabled
+              showsVerticalScrollIndicator={false}
+              onMomentumScrollEnd={(e) => {
+                const index = Math.round(e.nativeEvent.contentOffset.y / itemHeight);
+                if (index !== currentIndex) {
+                  // Swiping to another video restarts its repeat counter and keeps playing
+                  setCurrentIndex(index);
+                  setCurrentRepeat(1);
+                }
+              }}
+              getItemLayout={(data, index) => ({
+                length: itemHeight,
+                offset: itemHeight * index,
+                index,
+              })}
+            />
+          </View>
         </>
       )}
     </SafeAreaView>
@@ -438,11 +447,13 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   controlPanel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     padding: 16,
+    paddingBottom: 12,
     backgroundColor: '#1A1A2E',
+  },
+  selectorsRow: {
+    flexDirection: 'row',
+    gap: 16,
   },
   repeatSelector: {
     flex: 1,
@@ -479,6 +490,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    marginTop: 14,
   },
   pauseBtn: {
     backgroundColor: '#2196F3',
@@ -492,11 +504,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#2A2A2A',
   },
   startBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#4CAF50',
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
     borderRadius: 8,
     gap: 8,
   },
@@ -529,8 +543,10 @@ const styles = StyleSheet.create({
     zIndex: 1,
   },
   videoContainer: {
-    height: VIDEO_HEIGHT,
     backgroundColor: '#000',
+  },
+  listWrapper: {
+    flex: 1,
   },
   videoHeader: {
     flexDirection: 'row',
