@@ -71,3 +71,9 @@ App móvil Expo/React Native para aprender inglés aeronáutico y comunicaciones
 
 ## Credenciales de prueba
 Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU1).
+
+## Iteración 11 (Radio Realism v2 — recalibrado con audio real)
+- Usuario reportó que la voz aún no sonaba real. Se analizaron los 5 videos ATC reales de la DB (script `/app/backend/analyze_audio.py`): energía pico en 300–800 Hz, rolloff fuerte >2.5 kHz, voz ~-11 dBFS, crest ~14 dB, estática ~19 dB bajo la voz.
+- ✅ `apply_radio_effect` reescrito en `/app/backend/server.py`: spectral matching FFT (numpy) al perfil promedio medido, tanh drive (saturación transmisor), flutter AM sutil, nivelación a -11 dBFS, estática espectralmente moldeada a -19 dB con pads de 150ms, squelch bursts inicio/fin. pydub eliminado de esta ruta (numpy + wave + ffmpeg CLI de imageio_ffmpeg; NO usar ffprobe del sistema).
+- Resultado e2e con TTS real: error medio de bandas 2.1 dB vs perfil real, crest 13.7–14.0, SNR 18. Testing agent iteración 11: 11/11 PASS backend, sin regresiones en /api/atc/* ni /api/videos.
+- ⏳ Pendiente: confirmación perceptual del usuario escuchando en la app. Producción requiere redeploy.

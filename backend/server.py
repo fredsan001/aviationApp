@@ -1471,19 +1471,24 @@ async def get_watched_videos(access_code: str):
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 from emergentintegrations.llm.openai import OpenAITextToSpeech
-from pydub import AudioSegment
-from pydub.effects import low_pass_filter, high_pass_filter
-from pydub.generators import WhiteNoise
-AudioSegment.converter = FFMPEG_PATH
 import io
 import random
 import wave
 import tempfile
 import subprocess
+import numpy as np
 
-def _decode_audio_bytes(audio_bytes: bytes) -> AudioSegment:
-    """Decode mp3 bytes to AudioSegment WITHOUT ffprobe (imageio-ffmpeg only bundles ffmpeg).
-    pydub.from_mp3 requires ffprobe, so we decode to WAV via ffmpeg CLI and read with stdlib wave."""
+# Average spectral profile measured from the 5 real ATC recordings in the video
+# library (band -> relative energy in dB). The effect matches the TTS voice to
+# this exact envelope instead of a generic flat band-pass.
+_ATC_BAND_EDGES = [0, 150, 300, 500, 800, 1200, 1800, 2500, 3500, 5000, 8000, 22050]
+_ATC_TARGET_DB = [-42.0, -14.5, -4.9, -5.6, -10.9, -11.4, -12.5, -26.0, -39.0, -48.0, -58.0]
+_ATC_SPEECH_DBFS = -11.0   # avg speech RMS of real recordings
+_ATC_NOISE_SNR_DB = 19.0   # speech-to-static gap measured in recordings with audible static
+
+
+def _decode_mp3_to_array(audio_bytes: bytes):
+    """Decode mp3 -> (mono float64 array, sample_rate) via ffmpeg CLI (no ffprobe)."""
     in_path = out_path = None
     try:
         with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as f:
@@ -1491,65 +1496,142 @@ def _decode_audio_bytes(audio_bytes: bytes) -> AudioSegment:
             in_path = f.name
         out_path = in_path + '.wav'
         subprocess.run(
-            [FFMPEG_PATH, '-v', 'error', '-i', in_path, '-acodec', 'pcm_s16le', '-y', out_path],
+            [FFMPEG_PATH, '-v', 'error', '-i', in_path, '-ac', '1', '-acodec', 'pcm_s16le', '-y', out_path],
             check=True, capture_output=True
         )
         with wave.open(out_path, 'rb') as w:
-            return AudioSegment(
-                data=w.readframes(w.getnframes()),
-                sample_width=w.getsampwidth(),
-                frame_rate=w.getframerate(),
-                channels=w.getnchannels(),
-            )
+            sr = w.getframerate()
+            data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float64) / 32768.0
+        return data, sr
     finally:
         for p in (in_path, out_path):
             if p and os.path.exists(p):
                 os.remove(p)
 
-def apply_radio_effect(audio_bytes: bytes) -> bytes:
-    """Apply realistic aviation radio effect, calibrated against the real ATC
-    recordings in the app's video library (speech ~-12 dBFS, static ~26 dB below speech).
-    Chain: band-pass 300-3000Hz -> narrowband resample -> compression -> drive ->
-    continuous white-noise static under the transmission + squelch clicks."""
+
+def _encode_array_to_mp3(data, sr: int) -> bytes:
+    """Encode mono float array -> mp3 bytes via ffmpeg CLI."""
+    pcm = np.clip(data, -1.0, 1.0)
+    pcm = (pcm * 32767).astype(np.int16)
+    in_path = out_path = None
     try:
-        audio = _decode_audio_bytes(audio_bytes)
+        with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
+            in_path = f.name
+        with wave.open(in_path, 'wb') as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(pcm.tobytes())
+        out_path = in_path + '.mp3'
+        subprocess.run(
+            [FFMPEG_PATH, '-v', 'error', '-i', in_path, '-b:a', '96k', '-y', out_path],
+            check=True, capture_output=True
+        )
+        with open(out_path, 'rb') as f:
+            return f.read()
+    finally:
+        for p in (in_path, out_path):
+            if p and os.path.exists(p):
+                os.remove(p)
 
-        # Narrowband like a real AM aviation radio (8 kHz sample rate ~ 4 kHz bandwidth)
-        audio = audio.set_channels(1).set_frame_rate(16000)
 
-        # Band-pass 300-3000 Hz, double-pass for a steeper, more "canned" rolloff
-        audio = high_pass_filter(audio, cutoff=300)
-        audio = high_pass_filter(audio, cutoff=350)
-        audio = low_pass_filter(audio, cutoff=3000)
-        audio = low_pass_filter(audio, cutoff=2800)
+def _band_energies_db(spec_power, freqs):
+    """Relative energy per calibration band, in dB."""
+    total = spec_power.sum() + 1e-12
+    out = []
+    for lo, hi in zip(_ATC_BAND_EDGES[:-1], _ATC_BAND_EDGES[1:]):
+        mask = (freqs >= lo) & (freqs < hi)
+        out.append(10 * np.log10(spec_power[mask].sum() / total + 1e-12))
+    return np.array(out)
 
-        # Heavy compression like a radio transmitter limiter
-        audio = audio.compress_dynamic_range(threshold=-18.0, ratio=6.0, attack=3.0, release=40.0)
 
-        # Drive into slight clipping for the metallic edge, then normalize to real speech level
-        audio = audio + 6
-        audio = audio.normalize(headroom=1.0)
-        audio = audio.apply_gain(-12 - audio.dBFS)  # match ~-12 dBFS of real recordings
+def _spectral_match(data, sr):
+    """Reshape the signal's spectrum so its band-energy profile matches the
+    profile measured from the real ATC recordings."""
+    n = len(data)
+    spec = np.fft.rfft(data)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    input_db = _band_energies_db(np.abs(spec) ** 2, freqs)
+    gains_db = np.clip(np.array(_ATC_TARGET_DB) - input_db, -45.0, 12.0)
+    # Smooth gain curve interpolated over log-frequency at band centers
+    centers = np.array([(lo + hi) / 2.0 for lo, hi in zip(_ATC_BAND_EDGES[:-1], _ATC_BAND_EDGES[1:])])
+    log_c = np.log10(np.maximum(centers, 20.0))
+    log_f = np.log10(np.maximum(freqs, 20.0))
+    gain_curve_db = np.interp(log_f, log_c, gains_db)
+    spec *= 10.0 ** (gain_curve_db / 20.0)
+    return np.fft.irfft(spec, n)
 
-        # Continuous static ONLY while the controller is speaking (overlaid on the clip itself)
-        static = WhiteNoise().to_audio_segment(duration=len(audio), volume=-38)
-        static = low_pass_filter(static, cutoff=4000)
-        audio = audio.overlay(static)
 
-        # Random crackles, subtle
-        for _ in range(max(1, int(len(audio) / 1200))):
-            pos = random.randint(0, max(0, len(audio) - 60))
-            crackle = WhiteNoise().to_audio_segment(duration=random.randint(15, 40), volume=-30)
-            audio = audio.overlay(crackle, position=pos)
+def _speech_rms_db(data, sr):
+    """RMS (dBFS) of the loudest quartile of 50 ms frames = active speech level."""
+    frame = max(1, int(sr * 0.05))
+    nframes = max(1, len(data) // frame)
+    sq = data[:nframes * frame].reshape(nframes, frame) ** 2
+    rms_db = 10 * np.log10(sq.mean(axis=1) + 1e-12)
+    thresh = np.percentile(rms_db, 75)
+    return float(np.mean(rms_db[rms_db >= thresh]))
 
-        # Squelch click at the start and end of transmission
-        click = WhiteNoise().to_audio_segment(duration=35, volume=-24)
-        audio = audio.overlay(click, position=0)
-        audio = audio.overlay(click, position=max(0, len(audio) - 40))
 
-        buffer = io.BytesIO()
-        audio.export(buffer, format="mp3", bitrate="96k")
-        return buffer.getvalue()
+def _shaped_noise(n, sr, rng):
+    """White noise shaped with the same radio spectral envelope (the static heard
+    on a real receiver passes through the same narrowband chain)."""
+    noise = rng.standard_normal(n)
+    return _spectral_match(noise, sr)
+
+
+def apply_radio_effect(audio_bytes: bytes) -> bytes:
+    """Aviation radio effect calibrated on the real ATC recordings in the app's
+    video library. Chain: tanh drive (transmitter saturation) -> FFT spectral
+    matching to the measured average envelope (energy peaked at 300-800 Hz,
+    steep rolloff above 2.5 kHz) -> level to -11 dBFS speech RMS -> shaped
+    background static at 19 dB below speech -> squelch bursts at start/end."""
+    try:
+        data, sr = _decode_mp3_to_array(audio_bytes)
+        if len(data) < sr // 10:
+            return audio_bytes
+        rng = np.random.default_rng()
+
+        # 1. Transmitter saturation: drive into tanh for harmonic grit and
+        #    reduced crest factor (real recordings measure ~14 dB crest).
+        peak = np.max(np.abs(data)) + 1e-9
+        data = np.tanh((data / peak) * 2.5) / np.tanh(2.5)
+
+        # 2. Match spectrum to the measured envelope of the real recordings
+        #    (this also removes the out-of-band harmonics from the drive).
+        data = _spectral_match(data, sr)
+
+        # 3. Slow amplitude flutter (weak AM carrier wobble, +/- ~1.5 dB)
+        t = np.arange(len(data)) / sr
+        flutter = 1.0 + 0.16 * np.sin(2 * np.pi * 0.9 * t + rng.uniform(0, 6.28)) * np.sin(2 * np.pi * 2.3 * t)
+        data *= flutter
+
+        # 4. Level speech to the real recordings' average (-11 dBFS active RMS)
+        cur = _speech_rms_db(data, sr)
+        data *= 10.0 ** ((_ATC_SPEECH_DBFS - cur) / 20.0)
+
+        # 5. Background static, spectrally shaped like the radio chain,
+        #    19 dB below speech (as measured), continuous through the clip
+        #    with short pads before/after so the transmission sits "inside" the noise.
+        pad = int(sr * 0.15)
+        out = np.concatenate([np.zeros(pad), data, np.zeros(pad)])
+        noise = _shaped_noise(len(out), sr, rng)
+        noise_rms = np.sqrt(np.mean(noise ** 2)) + 1e-12
+        target_noise_db = _ATC_SPEECH_DBFS - _ATC_NOISE_SNR_DB
+        noise *= 10.0 ** (target_noise_db / 20.0) / noise_rms
+        out += noise
+
+        # 6. Squelch bursts: short louder noise at key-up and key-release
+        burst_len = int(sr * 0.045)
+        for pos in (0, len(out) - burst_len):
+            burst = _shaped_noise(burst_len, sr, rng)
+            burst *= 10.0 ** ((_ATC_SPEECH_DBFS - 8.0) / 20.0) / (np.sqrt(np.mean(burst ** 2)) + 1e-12)
+            burst *= np.hanning(burst_len)
+            out[pos:pos + burst_len] += burst
+
+        # 7. Final soft limit to avoid digital clipping
+        out = np.tanh(out * 1.1) / np.tanh(1.1)
+
+        return _encode_array_to_mp3(out, sr)
     except Exception as e:
         logger.error(f"Radio effect failed: {e}")
         return audio_bytes  # Return original if processing fails

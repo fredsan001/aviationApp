@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 11 — Backend-only verification of the REWRITTEN Radio Realism (numpy FFT-based spectral matching, pydub removed, ffmpeg CLI via imageio_ffmpeg). 11/11 pytest tests PASS against production URL. Radio effect is genuinely applied (not a silent bypass): (a) POST /api/atc/simulate radio_realism=true returned 200 with valid MP3 (ID3 header, ~21 KB, duration > 1 s, RMS within -20..-4 dBFS window around the -11 dBFS calibration target); (b) radio_realism=false returned a valid clean MP3 whose bytes differ from the filtered version; (c) spectral verification: decoded both PCMs at 16 kHz mono and compared FFT magnitude above 3 kHz — the ON (filtered) audio has < 90% of the OFF (clean) high-band energy, confirming the >2.5 kHz rolloff described in the spec is present in production output; (d) backend logs contain ZERO 'Radio effect failed' entries and no apply_radio_effect tracebacks. Regressions all green: GET /api/atc/scenarios, GET /api/atc/initial-contact/takeoff, POST /api/atc/evaluate (returned score+feedback), GET /api/videos, and GET /api/videos/{id}/stream (Range request served bytes). LLM budget consumed: exactly 3 calls (2× /api/atc/simulate, 1× /api/atc/evaluate). No frontend testing performed (review requested backend-only).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration11_radio_realism_rewrite.py",
+    "/app/test_reports/pytest/iteration_11_results.xml"
+  ],
+  "action_items": [
+    "None required for the radio_realism rewrite — feature verified end-to-end against production URL.",
+    "OPTIONAL (carried from iteration 10): the /api/videos/{id}/stream endpoint does not implement HTTP HEAD (returns 405). Not a bug, but supporting HEAD would let clients/CDNs probe availability cheaply.",
+    "OPTIONAL: audioop deprecation warning (Python 3.13 removal) surfaces in the test helper — swap for numpy-based RMS when Py 3.13 is adopted."
+  ],
+  "critical_code_review_comments": [
+    "apply_radio_effect (server.py:1582) is well-isolated and correctly uses imageio_ffmpeg.get_ffmpeg_exe() instead of the missing system ffprobe — matches the review spec. The try/except path also returns the original bytes on failure, so the spectral-difference test in test_radio_is_narrowband_vs_clean is the definitive check for silent regressions; keep this test in the regression suite.",
+    "server.py is 2707 lines — still well over the 700-line soft cap. Consider splitting ATC (scenarios + simulate + evaluate + audio effect) into its own router module (carried from prior iterations)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration11_radio_realism_rewrite.py (new pytest module — 11 tests, 3 LLM calls)"
+  ],
+  "success_rate": {"backend": "100% (11/11 tests passed)", "frontend": "not tested (backend-only review)"},
+  "seed_data_creation": "None. Used existing scenario 'takeoff' and existing video library.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rewritten Radio Realism (numpy FFT spectral matching) is verified in production. The key regression guard is TestAudioDiffersAndProcessed::test_radio_is_narrowband_vs_clean — it decodes both mp3s to PCM and asserts the filtered audio has strictly less high-frequency (>3 kHz) energy than the clean version. This catches any future silent-fail path in apply_radio_effect that returns the untouched TTS bytes. Total LLM budget for this test module = 3 calls (2 simulate + 1 evaluate). Do not use system ffprobe — use imageio_ffmpeg.get_ffmpeg_exe() as the test helper _decode_mp3 does.",
+  "rca_of_issue": "N/A — no bugs found. The main agent's rewrite (FFT spectral matching against the 5 real ATC recordings, tanh transmitter drive, amplitude flutter, -11 dBFS speech level, shaped static 19 dB below speech, squelch bursts) works correctly end-to-end and produces measurably band-limited audio in production."
+}
