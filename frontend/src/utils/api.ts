@@ -170,13 +170,14 @@ export const apiService = {
     const response = await api.get(url);
     return response.data;
   },
-  simulateATC: async (scenarioId: string, pilotMessage: string, sessionId: string, callsign?: string, aircraftType?: string) => {
+  simulateATC: async (scenarioId: string, pilotMessage: string, sessionId: string, callsign?: string, aircraftType?: string, radioRealism: boolean = true) => {
     const response = await api.post('/atc/simulate', {
       scenario_id: scenarioId,
       pilot_message: pilotMessage,
       session_id: sessionId,
       callsign,
       aircraft_type: aircraftType,
+      radio_realism: radioRealism,
     });
     return response.data;
   },

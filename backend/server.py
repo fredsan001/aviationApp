@@ -1473,43 +1473,82 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage
 from emergentintegrations.llm.openai import OpenAITextToSpeech
 from pydub import AudioSegment
 from pydub.effects import low_pass_filter, high_pass_filter
+from pydub.generators import WhiteNoise
 AudioSegment.converter = FFMPEG_PATH
 import io
 import random
+import wave
+import tempfile
+import subprocess
+
+def _decode_audio_bytes(audio_bytes: bytes) -> AudioSegment:
+    """Decode mp3 bytes to AudioSegment WITHOUT ffprobe (imageio-ffmpeg only bundles ffmpeg).
+    pydub.from_mp3 requires ffprobe, so we decode to WAV via ffmpeg CLI and read with stdlib wave."""
+    in_path = out_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as f:
+            f.write(audio_bytes)
+            in_path = f.name
+        out_path = in_path + '.wav'
+        subprocess.run(
+            [FFMPEG_PATH, '-v', 'error', '-i', in_path, '-acodec', 'pcm_s16le', '-y', out_path],
+            check=True, capture_output=True
+        )
+        with wave.open(out_path, 'rb') as w:
+            return AudioSegment(
+                data=w.readframes(w.getnframes()),
+                sample_width=w.getsampwidth(),
+                frame_rate=w.getframerate(),
+                channels=w.getnchannels(),
+            )
+    finally:
+        for p in (in_path, out_path):
+            if p and os.path.exists(p):
+                os.remove(p)
 
 def apply_radio_effect(audio_bytes: bytes) -> bytes:
-    """Apply radio communication effect to audio (band-pass filter + compression)"""
+    """Apply realistic aviation radio effect, calibrated against the real ATC
+    recordings in the app's video library (speech ~-12 dBFS, static ~26 dB below speech).
+    Chain: band-pass 300-3000Hz -> narrowband resample -> compression -> drive ->
+    continuous white-noise static under the transmission + squelch clicks."""
     try:
-        # Load audio from bytes
-        audio = AudioSegment.from_mp3(io.BytesIO(audio_bytes))
-        
-        # Apply band-pass filter (300Hz - 3400Hz typical radio range)
-        # High-pass to remove low frequencies
+        audio = _decode_audio_bytes(audio_bytes)
+
+        # Narrowband like a real AM aviation radio (8 kHz sample rate ~ 4 kHz bandwidth)
+        audio = audio.set_channels(1).set_frame_rate(16000)
+
+        # Band-pass 300-3000 Hz, double-pass for a steeper, more "canned" rolloff
         audio = high_pass_filter(audio, cutoff=300)
-        # Low-pass to remove high frequencies  
-        audio = low_pass_filter(audio, cutoff=3400)
-        
-        # Reduce dynamic range (compression effect)
-        audio = audio.compress_dynamic_range(threshold=-20.0, ratio=4.0, attack=5.0, release=50.0)
-        
-        # Add slight distortion by boosting then limiting
-        audio = audio + 3  # Boost by 3dB
-        audio = audio.normalize()
-        
-        # Add subtle noise floor
-        noise_level = -40  # dB
-        noise = AudioSegment.silent(duration=len(audio))
-        # Add random crackles
-        for _ in range(int(len(audio) / 500)):  # Occasional crackle
-            pos = random.randint(0, max(0, len(audio) - 50))
-            crackle = AudioSegment.silent(duration=20) + random.randint(-50, -35)
-            noise = noise.overlay(crackle, position=pos)
-        
-        audio = audio.overlay(noise)
-        
-        # Export back to bytes
+        audio = high_pass_filter(audio, cutoff=350)
+        audio = low_pass_filter(audio, cutoff=3000)
+        audio = low_pass_filter(audio, cutoff=2800)
+
+        # Heavy compression like a radio transmitter limiter
+        audio = audio.compress_dynamic_range(threshold=-18.0, ratio=6.0, attack=3.0, release=40.0)
+
+        # Drive into slight clipping for the metallic edge, then normalize to real speech level
+        audio = audio + 6
+        audio = audio.normalize(headroom=1.0)
+        audio = audio.apply_gain(-12 - audio.dBFS)  # match ~-12 dBFS of real recordings
+
+        # Continuous static ONLY while the controller is speaking (overlaid on the clip itself)
+        static = WhiteNoise().to_audio_segment(duration=len(audio), volume=-38)
+        static = low_pass_filter(static, cutoff=4000)
+        audio = audio.overlay(static)
+
+        # Random crackles, subtle
+        for _ in range(max(1, int(len(audio) / 1200))):
+            pos = random.randint(0, max(0, len(audio) - 60))
+            crackle = WhiteNoise().to_audio_segment(duration=random.randint(15, 40), volume=-30)
+            audio = audio.overlay(crackle, position=pos)
+
+        # Squelch click at the start and end of transmission
+        click = WhiteNoise().to_audio_segment(duration=35, volume=-24)
+        audio = audio.overlay(click, position=0)
+        audio = audio.overlay(click, position=max(0, len(audio) - 40))
+
         buffer = io.BytesIO()
-        audio.export(buffer, format="mp3")
+        audio.export(buffer, format="mp3", bitrate="96k")
         return buffer.getvalue()
     except Exception as e:
         logger.error(f"Radio effect failed: {e}")
@@ -1751,6 +1790,7 @@ class ATCSimulationRequest(BaseModel):
     session_id: str
     callsign: Optional[str] = None  # Custom callsign
     aircraft_type: Optional[str] = None  # Custom aircraft type
+    radio_realism: Optional[bool] = True  # Apply radio effect to ATC voice
 
 class ATCSimulationResponse(BaseModel):
     atc_response: str
@@ -1865,9 +1905,12 @@ async def simulate_atc(request: ATCSimulationRequest):
                 speed=1.15  # Faster like real ATC
             )
             
-            # Apply radio communication effect
-            radio_audio = apply_radio_effect(audio_bytes)
-            audio_base64 = base64.b64encode(radio_audio).decode('utf-8')
+            # Apply radio communication effect (unless Radio Realism is off)
+            if request.radio_realism is False:
+                audio_base64 = base64.b64encode(audio_bytes).decode('utf-8')
+            else:
+                radio_audio = apply_radio_effect(audio_bytes)
+                audio_base64 = base64.b64encode(radio_audio).decode('utf-8')
         except Exception as e:
             logger.error(f"TTS generation failed: {e}")
         

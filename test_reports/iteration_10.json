@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 10 — Radio Realism feature testing (backend + frontend). BACKEND: 7/7 pytest tests passed against production URL (/app/backend/tests/test_iteration10_radio_realism.py) — exactly 2 /api/atc/simulate LLM calls made: (1) radio_realism=true returned valid MP3 (17-25KB, ID3 header, RMS ~-12 dBFS matching real ATC calibration); (2) radio_realism=false returned valid MP3 (bytes differ from filtered version). No 'Radio effect failed' entries in /var/log/supervisor/backend.*.log (grep count = 0). FRONTEND: Discovered a CRITICAL blocker on first test run — Simulador ATC screen crashed with 'ReferenceError: radioRealism is not defined' at renderSimulatorScenarios (practice.tsx:1033:19) because the useState declaration for radioRealism was missing from the PracticeScreen component. Fixed by adding `const [radioRealism, setRadioRealism] = useState(true);` at line 108 (right after showAircraftSetup). After fix, all 4 frontend flows PASS: (a) 'Radio Realism' card visible under aircraft config with green radio icon and 'ON — voz con efecto de radio real (filtro + estática)'; (b) Tapping the card toggles ON↔OFF and the subtitle text alternates to 'OFF — voz limpia y clara'; (c) Selecting 'Takeoff Clearance' opens the aircraft-config modal, 'Iniciar Simulación' opens the cockpit with LAX Tower header + N12345 callsign + initial ATC transmission 'N12345, LAX Tower, traffic departing, runway XR, line up and wait.'; (d) Cockpit header shows the compact radio icon button (green when ON) next to the close button. Text input 'Escribe tu transmisión...' accepts the typed pilot message; Evaluación button reached backend and produced score 65/100 with feedback — confirms the /api/evaluate integration path is healthy. NOTE: The review request text spec said 'voz limpia y normal' but the code uses 'voz limpia y clara' — minor cosmetic mismatch, not a blocker. Regression: no red-screen after fix, no unhandled console errors related to simulator (RN Web shadow*/pointerEvents warnings persist from prior iterations, non-blocking). LLM usage: 2 simulate calls (backend pytest) + 1 evaluate call (frontend cockpit) = within budget.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PracticeScreen (Simulator)", "issue": "Missing useState declaration for radioRealism caused red-screen 'ReferenceError: radioRealism is not defined' when opening Simulador ATC. FIXED by testing agent — added `const [radioRealism, setRadioRealism] = useState(true);` after showAircraftSetup at line 108 in /app/frontend/app/student/(tabs)/practice.tsx.", "testID": "n/a", "priority": "CRITICAL_FIXED"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Simulador ATC", "issues": ["Copy mismatch vs review spec: subtitle reads 'OFF — voz limpia y clara' but review request expected 'voz limpia y normal'. Minor — not a bug.", "Radio Realism card and cockpit header radio button lack testID attributes — makes automated targeting fragile; recommend adding testID='radio-realism-toggle' and testID='header-radio-realism-btn'."]}
+    ],
+    "react_native_issues": [
+      {"component": "shadow* style props", "issue": "Console warning 'shadow* style props are deprecated. Use boxShadow.' still present (carried over from iterations 8–9)."},
+      {"component": "pointerEvents prop", "issue": "Console warning 'props.pointerEvents is deprecated. Use style.pointerEvents.' still present (carried over)."},
+      {"component": "expo package version", "issue": "supervisor expo log warns: 'expo@54.0.35 - expected version: ~54.0.36'. Consider `yarn add expo@~54.0.36`."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration10_radio_realism.py",
+    "/app/test_reports/pytest/iteration_10_results.xml",
+    "/tmp/10_practica.png",
+    "/tmp/10b_sim.png (Radio Realism ON card)",
+    "/tmp/10b_toggle.png",
+    "/tmp/10b_cockpit.png (LAX Tower cockpit + header radio icon)",
+    "/tmp/10c_after_send.png (Evaluación flow reached backend)"
+  ],
+  "action_items": [
+    "OPTIONAL: Align subtitle copy with product spec — change 'OFF — voz limpia y clara' to 'OFF — voz limpia y normal' in practice.tsx line 1042 (if the spec wording matters).",
+    "RECOMMENDED: Add testID to the Radio Realism card and the cockpit header radio button for future automated regression testing.",
+    "OPTIONAL: Migrate deprecated shadow*/pointerEvents props (carried from prior iterations).",
+    "OPTIONAL: Upgrade expo to ~54.0.36 to match app.json.",
+    "VERIFY the applied one-line fix (radioRealism useState declaration at line 108) — testing agent confirmed no side effects, but main agent should code-review."
+  ],
+  "critical_code_review_comments": [
+    "practice.tsx is 2440 lines — well over the 700-line soft cap. Extract the ATC Simulator (scenarios list + cockpit + config modal) and Listening Test into dedicated files.",
+    "The radioRealism state added by the test agent is scoped to PracticeScreen; if the user's expectation is persistence across sessions, wire it through the app store (useAppStore) rather than local useState.",
+    "apply_radio_effect in server.py handles decoding via ffmpeg CLI + stdlib wave (good — avoids ffprobe dep). Consider adding a health-check log line on first successful call so future regressions are visible without a synthetic test."
+  ],
+  "updated_files": [
+    "/app/frontend/app/student/(tabs)/practice.tsx (added missing radioRealism useState at line 108)",
+    "/app/backend/tests/test_iteration10_radio_realism.py (new pytest module)"
+  ],
+  "success_rate": {"backend": "100% (7/7 tests passed)", "frontend": "100% (4/4 flows passed AFTER the one-line state-declaration fix)"},
+  "seed_data_creation": "None. Used existing scenario 'takeoff' and existing demo code AEROREVIEW.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The one-line fix (adding `const [radioRealism, setRadioRealism] = useState(true);` at practice.tsx:108) was applied by the testing agent and verified end-to-end. Backend pytest module /app/backend/tests/test_iteration10_radio_realism.py can be re-run at any time — it makes exactly 2 /api/atc/simulate LLM calls and asserts the audio is a valid MP3 with dBFS calibration near -12. Radio Realism toggle text: 'ON — voz con efecto de radio real (filtro + estática)' / 'OFF — voz limpia y clara' (cosmetic copy differs from review spec 'voz limpia y normal').",
+  "rca_of_issue": "ROOT CAUSE: When main agent implemented the Radio Realism feature in practice.tsx, styles, JSX, and setRadioRealism calls were added but the useState hook declaration was not added to the component. React failed at render time with 'ReferenceError: radioRealism is not defined' from the JSX conditional at line 1033 (icon color/name) once the Simulator screen was opened. REPRO STEPS: (1) Log in with AEROREVIEW, (2) Open Práctica tab, (3) Tap 'Simulador ATC' — red screen appears. FIX APPLIED: Added `const [radioRealism, setRadioRealism] = useState(true);` immediately after `const [showAircraftSetup, setShowAircraftSetup] = useState(false);` at line 108. Default of `true` matches backend default and honors the review spec (radio_realism defaults ON). Verified: all references at lines 426, 1029, 1033-1046, 1184-1189 now resolve; the toggle mutates state and re-renders the card + cockpit header icon consistently."
+}

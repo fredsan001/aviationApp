@@ -105,6 +105,7 @@ export default function PracticeScreen() {
   const [currentCallsign, setCurrentCallsign] = useState('');
   const [currentAircraftType, setCurrentAircraftType] = useState('');
   const [showAircraftSetup, setShowAircraftSetup] = useState(false);
+  const [radioRealism, setRadioRealism] = useState(true);
 
   // Listening Test State
   const [listeningSegment, setListeningSegment] = useState<ListeningSegment | null>(null);
@@ -422,7 +423,8 @@ export default function PracticeScreen() {
         pilotMessage.text,
         sessionId,
         currentCallsign || customCallsign || undefined,
-        currentAircraftType || selectedAircraftType || undefined
+        currentAircraftType || selectedAircraftType || undefined,
+        radioRealism
       );
 
       setIsTransmitting(false);
@@ -1022,6 +1024,30 @@ export default function PracticeScreen() {
           </View>
         </TouchableOpacity>
 
+        {/* Radio Realism Toggle */}
+        <TouchableOpacity
+          style={styles.radioRealismCard}
+          onPress={() => setRadioRealism(r => !r)}
+          activeOpacity={0.8}
+        >
+          <Ionicons
+            name={radioRealism ? 'radio' : 'radio-outline'}
+            size={24}
+            color={radioRealism ? '#4CAF50' : '#888'}
+          />
+          <View style={styles.radioRealismInfo}>
+            <Text style={styles.radioRealismTitle}>Radio Realism</Text>
+            <Text style={styles.radioRealismSubtitle}>
+              {radioRealism
+                ? 'ON — voz con efecto de radio real (filtro + estática)'
+                : 'OFF — voz limpia y clara'}
+            </Text>
+          </View>
+          <View style={[styles.realismToggle, radioRealism && styles.realismToggleOn]}>
+            <View style={[styles.realismToggleDot, radioRealism && styles.realismToggleDotOn]} />
+          </View>
+        </TouchableOpacity>
+
         {/* Scenarios */}
         <Text style={styles.sectionTitle}>Selecciona un Escenario</Text>
         
@@ -1154,6 +1180,16 @@ export default function PracticeScreen() {
           <Text style={styles.facilityName}>{selectedScenario?.atc_facility || 'ATC'}</Text>
           <Text style={styles.callsignText}>{currentCallsign || customCallsign || 'N12345'}</Text>
         </View>
+        <TouchableOpacity
+          style={styles.headerRealismBtn}
+          onPress={() => setRadioRealism(r => !r)}
+        >
+          <Ionicons
+            name={radioRealism ? 'radio' : 'radio-outline'}
+            size={20}
+            color={radioRealism ? '#4CAF50' : '#666'}
+          />
+        </TouchableOpacity>
         <TouchableOpacity style={styles.endButton} onPress={endSimulation}>
           <Ionicons name="close" size={24} color="#F44336" />
         </TouchableOpacity>
@@ -1865,6 +1901,56 @@ const styles = StyleSheet.create({
     padding: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#333',
+  },
+  radioRealismCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#1E1E1E',
+    borderRadius: 12,
+    padding: 14,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(76, 175, 80, 0.25)',
+  },
+  radioRealismInfo: {
+    flex: 1,
+  },
+  radioRealismTitle: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  radioRealismSubtitle: {
+    color: '#888',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  realismToggle: {
+    width: 46,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#333',
+    padding: 2,
+    justifyContent: 'center',
+  },
+  realismToggleOn: {
+    backgroundColor: '#4CAF50',
+  },
+  realismToggleDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#888',
+  },
+  realismToggleDotOn: {
+    backgroundColor: '#fff',
+    alignSelf: 'flex-end',
+  },
+  headerRealismBtn: {
+    padding: 8,
+    marginRight: 4,
   },
   simulatorTitle: {
     flex: 1,

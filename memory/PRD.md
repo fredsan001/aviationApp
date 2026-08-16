@@ -57,6 +57,12 @@ App móvil Expo/React Native para aprender inglés aeronáutico y comunicaciones
 - ✅ Modo Repaso: selector de orden (Antiguos/Aleatorio con shuffle Fisher-Yates), botón pausa/play en modo auto, swipe al siguiente video con reproducción continua (scrollEnabled siempre).
 - Nota: la herramienta search_replace ha fallado silenciosamente varias veces en esta sesión (reporta éxito sin persistir) — SIEMPRE verificar con grep después de editar.
 
+## Iteración 10 (Radio Realism)
+- ✅ **Efecto de radio realista** en la voz del ATC del simulador, calibrado con los videos reales de la DB (voz normalizada a -12 dBFS): band-pass 300-3000Hz doble pasada, narrowband 16kHz, compresión 6:1, drive, **estática de ruido blanco (-38dB) solo mientras habla el controlador**, crackles aleatorios y clicks de squelch al inicio/fin.
+- ✅ **Bug preexistente corregido**: `pydub.from_mp3` requería ffprobe (no incluido en imageio-ffmpeg) → el efecto viejo SIEMPRE fallaba en silencio y devolvía voz limpia. Ahora `_decode_audio_bytes` decodifica vía ffmpeg CLI + stdlib wave.
+- ✅ **Toggle "Radio Realism"**: card en la pantalla de escenarios del simulador + icono de radio en el header del cockpit. ON = filtros+estática, OFF = voz limpia. Param `radio_realism` en POST /api/atc/simulate (default true).
+- Verificado: pytest 7/7, e2e frontend completo (tester corrigió un useState perdido por el tool flaky).
+
 ## Pendiente (usuario / próximas sesiones)
 - ⚠️ **URL de backend de producción**: `EXPO_PUBLIC_BACKEND_URL` apunta a la URL preview. Antes del build final para App Store, el usuario debe publicar (botón Publish) y el build debe apuntar a la URL de producción persistente.
 - Usuario debe: subir screenshots, completar App Privacy questionnaire, clasificación por edades, URLs de privacidad (`{prod}/api/privacy-policy`) y soporte (`{prod}/api/support`) en App Store Connect, credenciales de review (código de acceso demo).
