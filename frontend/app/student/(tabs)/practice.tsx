@@ -34,9 +34,10 @@ interface Scenario {
 
 interface Message {
   id: string;
-  type: 'pilot' | 'atc';
+  type: 'pilot' | 'atc' | 'system' | 'silence';
   text: string;
   timestamp: Date;
+  facility?: string;
 }
 
 interface ListeningSegment {
@@ -106,6 +107,9 @@ export default function PracticeScreen() {
   const [currentAircraftType, setCurrentAircraftType] = useState('');
   const [showAircraftSetup, setShowAircraftSetup] = useState(false);
   const [radioRealism, setRadioRealism] = useState(true);
+  const [showTranscript, setShowTranscript] = useState(true);
+  const [dialedFrequency, setDialedFrequency] = useState(121.9);
+  const [activeFacility, setActiveFacility] = useState('');
 
   // Listening Test State
   const [listeningSegment, setListeningSegment] = useState<ListeningSegment | null>(null);
@@ -313,49 +317,26 @@ export default function PracticeScreen() {
     setSelectedScenario(scenario);
     setInSimulation(true);
     setMessages([]);
-    setIsReceiving(true);
     
     // Store current aircraft config for this session
     setCurrentCallsign(customCallsign || 'N12345');
     setCurrentAircraftType(selectedAircraftType || 'Cessna 172');
 
-    try {
-      // For free_class mode, don't get initial contact - pilot initiates
-      if (scenario.id === 'free_class') {
-        const welcomeMessage: Message = {
-          id: `msg_${Date.now()}`,
-          type: 'system',
-          text: `Clase Libre iniciada. Tu aeronave: ${selectedAircraftType || 'Cessna 172'}, Matrícula: ${customCallsign || 'N12345'}. Inicia la comunicación con cualquier instalación ATC (Ground, Tower, Approach, Center).`,
-          timestamp: new Date(),
-        };
-        setMessages([welcomeMessage]);
-        setIsReceiving(false);
-        return;
-      }
+    // Tune the cockpit radio to the scenario's initial frequency
+    const initialFreq = parseFloat(scenario.frequency);
+    setDialedFrequency(isNaN(initialFreq) ? 121.9 : initialFreq);
+    setActiveFacility(scenario.atc_facility || 'ATC');
 
-      const initialContact = await apiService.getATCInitialContact(
-        scenario.id, 
-        customCallsign || undefined, 
-        selectedAircraftType || undefined
-      );
-      
-      const atcMessage: Message = {
-        id: `msg_${Date.now()}`,
-        type: 'atc',
-        text: initialContact.initial_message || initialContact.message,
-        timestamp: new Date(),
-      };
-      setMessages([atcMessage]);
-
-      if (initialContact.audio_base64) {
-        await playATCAudio(initialContact.audio_base64);
-      }
-    } catch (error) {
-      console.error('Error starting simulation:', error);
-      Alert.alert('Error', 'No se pudo iniciar la simulación');
-    } finally {
-      setIsReceiving(false);
-    }
+    // No initial ATC instruction: the pilot always makes the first contact
+    const welcomeMessage: Message = {
+      id: `msg_${Date.now()}`,
+      type: 'system',
+      text: scenario.id === 'free_class'
+        ? `Clase Libre iniciada. Tu aeronave: ${selectedAircraftType || 'Cessna 172'}, Matrícula: ${customCallsign || 'N12345'}. Inicia la comunicación con cualquier instalación ATC (Ground, Tower, Approach, Center).`
+        : `${scenario.name} — ${scenario.airport}. Tu aeronave: ${selectedAircraftType || 'Cessna 172'}, Matrícula: ${customCallsign || 'N12345'}. Sintoniza ${scenario.frequency} y realiza el contacto inicial con ${scenario.atc_facility}.`,
+      timestamp: new Date(),
+    };
+    setMessages([welcomeMessage]);
   };
 
   const playATCAudio = async (base64Audio: string) => {
@@ -424,18 +405,37 @@ export default function PracticeScreen() {
         sessionId,
         currentCallsign || customCallsign || undefined,
         currentAircraftType || selectedAircraftType || undefined,
-        radioRealism
+        radioRealism,
+        dialedFrequency.toFixed(3)
       );
 
       setIsTransmitting(false);
-      setIsReceiving(true);
       pulseAnim.stopAnimation();
       pulseAnim.setValue(1);
+
+      // Wrong frequency dialed: nobody answers (radio silence)
+      if (response.no_response) {
+        const silenceMessage: Message = {
+          id: `msg_${Date.now()}`,
+          type: 'silence',
+          text: '· · · · · ·',
+          timestamp: new Date(),
+        };
+        setMessages(prev => [...prev, silenceMessage]);
+        setTimeout(() => {
+          scrollViewRef.current?.scrollToEnd({ animated: true });
+        }, 100);
+        return;
+      }
+
+      setIsReceiving(true);
+      if (response.atc_facility) setActiveFacility(response.atc_facility);
 
       const atcMessage: Message = {
         id: `msg_${Date.now()}`,
         type: 'atc',
         text: response.atc_response,
+        facility: response.atc_facility,
         timestamp: new Date(),
       };
       setMessages(prev => [...prev, atcMessage]);
@@ -1168,18 +1168,55 @@ export default function PracticeScreen() {
   );
 
   // ATC Simulation View
+  const adjustFreq = (delta: number) => {
+    setDialedFrequency(f => {
+      let next = Math.round((f + delta) * 1000) / 1000;
+      if (next < 118) next = 118;
+      if (next > 136.975) next = 136.975;
+      return next;
+    });
+  };
+
   const renderSimulation = () => (
     <SafeAreaView style={styles.simulationContainer} edges={['bottom']}>
       {/* Cockpit Header */}
       <View style={styles.cockpitHeader}>
-        <View style={styles.frequencyDisplay}>
-          <Text style={styles.frequencyLabel}>COM1</Text>
-          <Text style={styles.frequencyValue}>{selectedScenario?.frequency || 'Variable'}</Text>
+        <View style={styles.frequencyTuner}>
+          <View style={styles.tunerCol}>
+            <TouchableOpacity style={styles.tunerBtn} onPress={() => adjustFreq(1)}>
+              <Ionicons name="chevron-up" size={16} color="#4CAF50" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.tunerBtn} onPress={() => adjustFreq(-1)}>
+              <Ionicons name="chevron-down" size={16} color="#4CAF50" />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.frequencyDisplay}>
+            <Text style={styles.frequencyLabel}>COM1</Text>
+            <Text style={styles.frequencyValue}>{dialedFrequency.toFixed(3)}</Text>
+          </View>
+          <View style={styles.tunerCol}>
+            <TouchableOpacity style={styles.tunerBtn} onPress={() => adjustFreq(0.025)}>
+              <Ionicons name="chevron-up" size={16} color="#4CAF50" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.tunerBtn} onPress={() => adjustFreq(-0.025)}>
+              <Ionicons name="chevron-down" size={16} color="#4CAF50" />
+            </TouchableOpacity>
+          </View>
         </View>
         <View style={styles.facilityInfo}>
-          <Text style={styles.facilityName}>{selectedScenario?.atc_facility || 'ATC'}</Text>
+          <Text style={styles.facilityName} numberOfLines={1}>{activeFacility || selectedScenario?.atc_facility || 'ATC'}</Text>
           <Text style={styles.callsignText}>{currentCallsign || customCallsign || 'N12345'}</Text>
         </View>
+        <TouchableOpacity
+          style={styles.headerRealismBtn}
+          onPress={() => setShowTranscript(t => !t)}
+        >
+          <Ionicons
+            name={showTranscript ? 'document-text' : 'document-text-outline'}
+            size={20}
+            color={showTranscript ? '#2196F3' : '#666'}
+          />
+        </TouchableOpacity>
         <TouchableOpacity
           style={styles.headerRealismBtn}
           onPress={() => setRadioRealism(r => !r)}
@@ -1223,28 +1260,55 @@ export default function PracticeScreen() {
         style={styles.radioLog}
         contentContainerStyle={styles.radioLogContent}
       >
-        {messages.map((msg) => (
-          <View 
-            key={msg.id} 
-            style={[
-              styles.messageContainer,
-              msg.type === 'pilot' ? styles.pilotMessage : styles.atcMessage
-            ]}
-          >
-            <View style={styles.messageHeader}>
-              <Text style={[
-                styles.messageSender,
-                { color: msg.type === 'pilot' ? '#4CAF50' : '#2196F3' }
-              ]}>
-                {msg.type === 'pilot' ? 'PILOT (N12345)' : selectedScenario?.atc_facility.toUpperCase()}
-              </Text>
-              <Text style={styles.messageTime}>
-                {msg.timestamp.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
-              </Text>
+        {messages.map((msg) => {
+          if (msg.type === 'silence') {
+            return (
+              <View key={msg.id} style={styles.silenceContainer}>
+                <Ionicons name="volume-mute-outline" size={14} color="#555" />
+                <Text style={styles.silenceText}>silencio de radio</Text>
+              </View>
+            );
+          }
+          if (msg.type === 'system') {
+            return (
+              <View key={msg.id} style={styles.systemMessageContainer}>
+                <Text style={styles.systemMessageText}>{msg.text}</Text>
+              </View>
+            );
+          }
+          const hideText = msg.type === 'atc' && !showTranscript;
+          return (
+            <View 
+              key={msg.id} 
+              style={[
+                styles.messageContainer,
+                msg.type === 'pilot' ? styles.pilotMessage : styles.atcMessage
+              ]}
+            >
+              <View style={styles.messageHeader}>
+                <Text style={[
+                  styles.messageSender,
+                  { color: msg.type === 'pilot' ? '#4CAF50' : '#2196F3' }
+                ]}>
+                  {msg.type === 'pilot'
+                    ? `PILOT (${currentCallsign || customCallsign || 'N12345'})`
+                    : (msg.facility || activeFacility || selectedScenario?.atc_facility || 'ATC').toUpperCase()}
+                </Text>
+                <Text style={styles.messageTime}>
+                  {msg.timestamp.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+              </View>
+              {hideText ? (
+                <View style={styles.hiddenTranscriptRow}>
+                  <Ionicons name="volume-high" size={16} color="#888" />
+                  <Text style={styles.hiddenTranscriptText}>Transmisión de audio</Text>
+                </View>
+              ) : (
+                <Text style={styles.messageText}>{msg.text}</Text>
+              )}
             </View>
-            <Text style={styles.messageText}>{msg.text}</Text>
-          </View>
-        ))}
+          );
+        })}
       </ScrollView>
 
       {/* Transmission Input */}
@@ -2079,14 +2143,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#1A1A1A',
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#333',
   },
+  frequencyTuner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  tunerCol: {
+    justifyContent: 'center',
+  },
+  tunerBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 4,
+  },
   frequencyDisplay: {
     backgroundColor: '#001a00',
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
     borderWidth: 1,
@@ -2103,6 +2179,43 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  },
+  silenceContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+  },
+  silenceText: {
+    color: '#555',
+    fontSize: 13,
+    fontStyle: 'italic',
+    letterSpacing: 1,
+  },
+  systemMessageContainer: {
+    backgroundColor: '#1A1A2E',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: '#FF9800',
+  },
+  systemMessageText: {
+    color: '#CCC',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  hiddenTranscriptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+  },
+  hiddenTranscriptText: {
+    color: '#888',
+    fontSize: 13,
+    fontStyle: 'italic',
   },
   facilityInfo: {
     flex: 1,

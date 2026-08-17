@@ -38,6 +38,13 @@ export default function AdminDashboard() {
       color: '#E91E63',
     },
     {
+      icon: 'layers',
+      title: 'Path Sections',
+      description: 'Niveles con evaluaciones que se desbloquean en orden',
+      route: '/admin/path-sections',
+      color: '#9C27B0',
+    },
+    {
       icon: 'people',
       title: 'Student Progress',
       description: 'View student activity and progress',

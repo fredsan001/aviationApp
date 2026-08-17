@@ -36,6 +36,7 @@ export default function StudentVideos() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<'all' | 'path'>('all');
+  const [pathSections, setPathSections] = useState<any[]>([]);
   
   const { clientName, accessCode, membershipDaysLeft } = useAppStore();
 
@@ -90,6 +91,14 @@ export default function StudentVideos() {
         } catch (e) {
           console.log('No learning path configured');
           setPathVideos([]);
+        }
+
+        // Fetch path sections (levels with evaluations)
+        try {
+          const sectionsData = await apiService.getStudentPathSections(accessCode);
+          setPathSections(sectionsData.sections || []);
+        } catch (e) {
+          setPathSections([]);
         }
       }
       
@@ -412,8 +421,8 @@ export default function StudentVideos() {
         </>
       )}
 
-      {/* Path Mode Info with Progress Bar */}
-      {viewMode === 'path' && pathVideos.length > 0 && (
+      {/* Path Mode Info with Progress Bar (legacy path, only when no sections) */}
+      {viewMode === 'path' && pathSections.length === 0 && pathVideos.length > 0 && (
         <View style={styles.pathInfoContainer}>
           <View style={styles.pathInfoBar}>
             <Ionicons name="navigate" size={16} color="#E91E63" />
@@ -457,7 +466,128 @@ export default function StudentVideos() {
         </View>
       )}
 
-      {/* Videos */}
+      {/* Videos / Path Sections */}
+      {viewMode === 'path' && pathSections.length > 0 ? (
+        <FlatList
+          data={pathSections}
+          keyExtractor={(s) => s.id}
+          contentContainerStyle={styles.videosList}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2196F3" />
+          }
+          renderItem={({ item: section, index: sIdx }) => {
+            const totalVideos = section.videos.length;
+            const videosDone = totalVideos > 0 ? section.videos_completed === totalVideos : true;
+            return (
+              <View style={[styles.sectionCard, !section.unlocked && styles.sectionCardLocked]}>
+                <View style={styles.sectionHeader}>
+                  <View style={[styles.sectionOrderBadge, section.completed && { backgroundColor: '#4CAF50' }]}>
+                    {section.completed ? (
+                      <Ionicons name="checkmark" size={16} color="#fff" />
+                    ) : (
+                      <Text style={styles.sectionOrderText}>{sIdx + 1}</Text>
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.sectionName}>{section.name}</Text>
+                    <Text style={styles.sectionMeta}>
+                      {totalVideos > 0
+                        ? `${section.videos_completed}/${totalVideos} videos · Aprobar con ${section.pass_score}%`
+                        : `Sin videos · Aprobar con ${section.pass_score}%`}
+                    </Text>
+                  </View>
+                  {!section.unlocked && (
+                    <Ionicons name="lock-closed" size={22} color="#666" />
+                  )}
+                </View>
+
+                {section.unlocked && (
+                  <>
+                    {section.videos.map((v: any) => (
+                      <TouchableOpacity
+                        key={v.id}
+                        style={styles.sectionVideoRow}
+                        onPress={() => router.push({ pathname: '/student/player', params: { id: v.id } })}
+                      >
+                        <Ionicons
+                          name={v.completed ? 'checkmark-circle' : 'play-circle-outline'}
+                          size={20}
+                          color={v.completed ? '#4CAF50' : '#2196F3'}
+                        />
+                        <Text style={styles.sectionVideoTitle} numberOfLines={1}>{v.title}</Text>
+                      </TouchableOpacity>
+                    ))}
+
+                    <View style={styles.sectionEvalRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.sectionEvalBtn,
+                          section.written_passed && styles.sectionEvalBtnPassed,
+                          !videosDone && styles.sectionEvalBtnDisabled,
+                        ]}
+                        disabled={!videosDone || section.written_passed}
+                        onPress={() => router.push({
+                          pathname: '/student/section-eval',
+                          params: { sectionId: section.id, type: 'written', name: section.name },
+                        })}
+                      >
+                        <Ionicons
+                          name={section.written_passed ? 'checkmark-circle' : 'create-outline'}
+                          size={16}
+                          color={section.written_passed ? '#4CAF50' : videosDone ? '#fff' : '#666'}
+                        />
+                        <Text style={[
+                          styles.sectionEvalText,
+                          section.written_passed && { color: '#4CAF50' },
+                          !videosDone && { color: '#666' },
+                        ]}>
+                          Escrita
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[
+                          styles.sectionEvalBtn,
+                          section.audio_passed && styles.sectionEvalBtnPassed,
+                          !videosDone && styles.sectionEvalBtnDisabled,
+                        ]}
+                        disabled={!videosDone || section.audio_passed}
+                        onPress={() => router.push({
+                          pathname: '/student/section-eval',
+                          params: { sectionId: section.id, type: 'audio', name: section.name },
+                        })}
+                      >
+                        <Ionicons
+                          name={section.audio_passed ? 'checkmark-circle' : 'headset-outline'}
+                          size={16}
+                          color={section.audio_passed ? '#4CAF50' : videosDone ? '#fff' : '#666'}
+                        />
+                        <Text style={[
+                          styles.sectionEvalText,
+                          section.audio_passed && { color: '#4CAF50' },
+                          !videosDone && { color: '#666' },
+                        ]}>
+                          Audio
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    {!videosDone && (
+                      <Text style={styles.sectionHint}>Completa todos los videos para desbloquear las evaluaciones</Text>
+                    )}
+                  </>
+                )}
+              </View>
+            );
+          }}
+        />
+      ) : viewMode === 'path' && pathVideos.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Ionicons name="construct-outline" size={64} color="#FF9800" />
+          <Text style={styles.emptyText}>Camino de aprendizaje en proceso</Text>
+          <Text style={styles.emptySubtext}>
+            Tu instructor está preparando las secciones del camino. Vuelve pronto.
+          </Text>
+        </View>
+      ) : (
       <FlatList
         data={displayedVideos.filter(v => v && v.id)}
         renderItem={renderVideo}
@@ -490,11 +620,96 @@ export default function StudentVideos() {
           </View>
         }
       />
+      )}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  sectionCard: {
+    backgroundColor: '#1E1E1E',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 14,
+  },
+  sectionCardLocked: {
+    opacity: 0.55,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  sectionOrderBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#E91E63',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  sectionOrderText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  sectionName: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  sectionMeta: {
+    color: '#888',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  sectionVideoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#2A2A2A',
+  },
+  sectionVideoTitle: {
+    color: '#CCC',
+    fontSize: 14,
+    flex: 1,
+  },
+  sectionEvalRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  sectionEvalBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#9C27B0',
+    paddingVertical: 10,
+    borderRadius: 8,
+    minHeight: 44,
+  },
+  sectionEvalBtnPassed: {
+    backgroundColor: 'rgba(76, 175, 80, 0.15)',
+  },
+  sectionEvalBtnDisabled: {
+    backgroundColor: '#2A2A2A',
+  },
+  sectionEvalText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sectionHint: {
+    color: '#666',
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 8,
+  },
   container: {
     flex: 1,
     backgroundColor: '#121212',

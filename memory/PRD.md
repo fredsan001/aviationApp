@@ -84,3 +84,10 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - ✅ Badge NUEVO: solo se muestra si el video es <7 días Y no está completado (progressMap.completed).
 - ✅ Cambiar Clave de Acceso (perfil): ya no cambia de cuenta — el alumno cambia SU PROPIA clave. Nuevo endpoint POST /api/access-codes/change-own (validaciones: match, formato 4-12 alfanumérico/guión, unicidad 409, inactivo 403, device binding) y re-keying de user_progress/listening_test_results/login_history. Modal con dos inputs (nueva + confirmar). Playbook de integration_expert consultado.
 - Testing agent iteración 12: backend 6/6 + frontend 4/4 PASS. TESTSTU1 restaurado.
+
+## Iteración 13 (Path con secciones/evaluaciones + Simulador ATC realista)
+- ✅ Repaso: eliminado header duplicado de expo-router (headerShown:false en student/_layout).
+- ✅ Path Sections: admin crea secciones ordenadas (categoría + keywords + pass_score propio). IA genera 5 preguntas escritas (admin las edita). Alumno desbloquea secciones en orden: completar videos + aprobar eval escrita (IA califica) + eval de audio (escuchar/transcribir + grabar voz/Whisper). Sin secciones ni path legacy → "Camino en proceso". Endpoints: /api/path-sections/* . Pantallas: admin/path-sections.tsx, student/section-eval.tsx, sections UI en (tabs)/index.tsx.
+- ✅ Simulador ATC: voz por instalación (Ground=echo, Tower=onyx, App/Dep/Center=ash, ATIS=fable); sintonizador COM1 en cabina (±1 MHz / ±0.025); frecuencia incorrecta + transmitir = silencio de radio (no_response, sin costo LLM); handoffs "contact X on 123.45" parseados actualizan frecuencia esperada por sesión; toggle Show Transcript (oculta texto ATC); sin instrucción inicial — el piloto hace el primer contacto.
+- Testing agent iteración 13: backend 13/13 PASS + frontend 4/4 verificado. Cleanup completo.
+- Nota: refactor de server.py (3164 líneas) pendiente como tarea futura.

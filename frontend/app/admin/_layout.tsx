@@ -54,6 +54,12 @@ export default function AdminLayout() {
           title: 'Edit Video',
         }} 
       />
+      <Stack.Screen 
+        name="path-sections" 
+        options={{ 
+          title: 'Path Sections',
+        }} 
+      />
     </Stack>
   );
 }

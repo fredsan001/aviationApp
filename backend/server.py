@@ -4,6 +4,7 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from fastapi.responses import StreamingResponse, Response, HTMLResponse
 import os
+import re
 import logging
 import json
 from pathlib import Path
@@ -1821,7 +1822,13 @@ Callsign: {callsign} (spoken as {callsign_phonetic})
 - Assigned Heading: [track this]
 - Clearance Status: [track this]
 
-Respond ONLY as {atc_facility}. Be professional, concise, and absolutely consistent."""
+Respond ONLY as the controlling ATC facility. Be professional, concise, and absolutely consistent.
+
+## FREQUENCY HANDOFFS:
+- The pilot initiates the first contact; you only respond to transmissions.
+- When the flight phase naturally progresses (e.g., taxi complete -> tower, departure -> approach/center), hand the pilot off using EXACTLY this format: "contact [facility] on [frequency]", e.g. "contact Tower on 118.300".
+- Use realistic frequencies between 118.000 and 136.975 MHz with 25 kHz spacing.
+- After a handoff, respond as the NEW facility when the pilot checks in on the new frequency."""
 
 # Aircraft types for variety
 AIRCRAFT_TYPES = [
@@ -1922,6 +1929,7 @@ class ATCSimulationRequest(BaseModel):
     callsign: Optional[str] = None  # Custom callsign
     aircraft_type: Optional[str] = None  # Custom aircraft type
     radio_realism: Optional[bool] = True  # Apply radio effect to ATC voice
+    pilot_frequency: Optional[str] = None  # Frequency dialed on the cockpit radio
 
 class ATCSimulationResponse(BaseModel):
     atc_response: str
@@ -1930,10 +1938,45 @@ class ATCSimulationResponse(BaseModel):
     atc_facility: str
     callsign: str
     aircraft_type: str
+    no_response: bool = False  # True = radio silence (wrong frequency)
 
 # Store for ATC chat sessions with their config
 atc_sessions: dict = {}
 atc_session_configs: dict = {}  # Store callsign/aircraft per session
+atc_session_freqs: dict = {}  # Per-session active frequency + facility
+
+def _voice_for_facility(facility: str) -> str:
+    """Different OpenAI TTS voice per ATC facility type."""
+    f = (facility or "").lower()
+    if "ground" in f:
+        return "echo"
+    if "tower" in f or "traffic" in f or "ctaf" in f:
+        return "onyx"
+    if "approach" in f or "departure" in f or "center" in f:
+        return "ash"
+    if "atis" in f:
+        return "fable"
+    return "onyx"
+
+_HANDOFF_RE = re.compile(
+    r"(?:contact|monitor)\s+([A-Za-z][A-Za-z .'-]*?)\s+(?:on\s+)?(1[0-3]\d\.\d{1,3})",
+    re.IGNORECASE,
+)
+
+def _parse_handoff(atc_text: str):
+    """Extract 'contact <facility> on <frequency>' from an ATC response."""
+    matches = _HANDOFF_RE.findall(atc_text)
+    if not matches:
+        return None
+    facility, freq = matches[-1]
+    return facility.strip(), freq
+
+def _freq_equal(a: Optional[str], b: Optional[str]) -> bool:
+    """Compare frequencies numerically ('118.3' == '118.300')."""
+    try:
+        return abs(float(a) - float(b)) < 0.0005
+    except (TypeError, ValueError):
+        return False
 
 @api_router.get("/atc/scenarios")
 async def get_atc_scenarios():
@@ -1983,6 +2026,26 @@ async def simulate_atc(request: ATCSimulationRequest):
             }
         
         config = atc_session_configs[session_key]
+
+        # Initialize per-session frequency state from the scenario
+        if session_key not in atc_session_freqs:
+            atc_session_freqs[session_key] = {
+                "frequency": scenario["frequency"],
+                "facility": scenario["atc_facility"],
+            }
+        freq_state = atc_session_freqs[session_key]
+
+        # Wrong frequency dialed -> radio silence, nobody answers (skip the LLM)
+        if request.pilot_frequency and not _freq_equal(request.pilot_frequency, freq_state["frequency"]):
+            return ATCSimulationResponse(
+                atc_response="",
+                audio_base64=None,
+                frequency=freq_state["frequency"],
+                atc_facility=freq_state["facility"],
+                callsign=config["callsign"],
+                aircraft_type=config["aircraft_type"],
+                no_response=True,
+            )
         
         if session_key not in atc_sessions:
             # Check if this is a free class scenario
@@ -2024,7 +2087,17 @@ async def simulate_atc(request: ATCSimulationRequest):
         # Send pilot message and get ATC response
         user_message = UserMessage(text=f"Pilot transmission: {request.pilot_message}")
         atc_response = await chat.send_message(user_message)
-        
+
+        # Facility answering THIS transmission (before any handoff in the response)
+        responding_facility = freq_state["facility"]
+        active_frequency = freq_state["frequency"]
+
+        # Detect a handoff ("contact Tower on 118.300") and update the expected frequency
+        handoff = _parse_handoff(atc_response)
+        if handoff:
+            freq_state["facility"] = handoff[0]
+            freq_state["frequency"] = handoff[1]
+
         # Generate audio with TTS and apply radio effect
         audio_base64 = None
         try:
@@ -2032,7 +2105,7 @@ async def simulate_atc(request: ATCSimulationRequest):
             audio_bytes = await tts.generate_speech(
                 text=atc_response,
                 model="tts-1-hd",  # Higher quality model for better voice
-                voice="echo",  # Different voice - more authoritative
+                voice=_voice_for_facility(responding_facility),
                 speed=1.15  # Faster like real ATC
             )
             
@@ -2048,8 +2121,8 @@ async def simulate_atc(request: ATCSimulationRequest):
         return ATCSimulationResponse(
             atc_response=atc_response,
             audio_base64=audio_base64,
-            frequency=scenario["frequency"],
-            atc_facility=scenario["atc_facility"],
+            frequency=active_frequency,
+            atc_facility=responding_facility,
             callsign=config["callsign"],
             aircraft_type=config["aircraft_type"]
         )
@@ -2101,6 +2174,8 @@ async def reset_atc_session(session_id: str, scenario_id: str):
         del atc_sessions[session_key]
     if session_key in atc_session_configs:
         del atc_session_configs[session_key]
+    if session_key in atc_session_freqs:
+        del atc_session_freqs[session_key]
     return {"message": "Session reset"}
 
 # Evaluation prompt for pilot voice/text
@@ -2737,6 +2812,340 @@ async def get_student_progress_detail(access_code: str):
     return {
         "videos": result,
         "path_progress": path_progress
+    }
+
+# ============== Learning Path Sections (levels with evaluations) ==============
+
+class PathSectionCreate(BaseModel):
+    name: str
+    category_id: str
+    order: int = 0
+    keywords: List[str] = []
+    pass_score: int = 60
+
+class PathSectionUpdate(BaseModel):
+    name: Optional[str] = None
+    category_id: Optional[str] = None
+    order: Optional[int] = None
+    keywords: Optional[List[str]] = None
+    pass_score: Optional[int] = None
+    written_questions: Optional[List[dict]] = None
+    is_active: Optional[bool] = None
+
+@api_router.post("/path-sections")
+async def create_path_section(data: PathSectionCreate):
+    section = {
+        "id": str(uuid.uuid4()),
+        "name": data.name,
+        "category_id": data.category_id,
+        "order": data.order,
+        "keywords": data.keywords,
+        "pass_score": max(0, min(100, data.pass_score)),
+        "written_questions": [],
+        "is_active": True,
+        "created_at": datetime.utcnow(),
+    }
+    await db.path_sections.insert_one(section)
+    return serialize_doc(section)
+
+@api_router.get("/path-sections")
+async def list_path_sections():
+    sections = await db.path_sections.find().sort("order", 1).to_list(100)
+    return [serialize_doc(s) for s in sections]
+
+@api_router.put("/path-sections/{section_id}")
+async def update_path_section(section_id: str, data: PathSectionUpdate):
+    update = {k: v for k, v in data.dict().items() if v is not None}
+    if "pass_score" in update:
+        update["pass_score"] = max(0, min(100, update["pass_score"]))
+    if not update:
+        raise HTTPException(status_code=422, detail="Nothing to update")
+    result = await db.path_sections.update_one({"id": section_id}, {"$set": update})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Section not found")
+    section = await db.path_sections.find_one({"id": section_id})
+    return serialize_doc(section)
+
+@api_router.delete("/path-sections/{section_id}")
+async def delete_path_section(section_id: str):
+    result = await db.path_sections.delete_one({"id": section_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Section not found")
+    await db.path_eval_results.delete_many({"section_id": section_id})
+    await db.path_audio_items.delete_many({"section_id": section_id})
+    return {"message": "Section deleted"}
+
+@api_router.post("/path-sections/{section_id}/generate-questions")
+async def generate_section_questions(section_id: str):
+    """AI generates written evaluation questions from the section keywords. Admin can edit them afterwards."""
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    keywords = section.get("keywords") or []
+    if not keywords:
+        raise HTTPException(status_code=422, detail="La sección no tiene palabras clave definidas")
+
+    api_key = os.getenv("EMERGENT_LLM_KEY")
+    chat = LlmChat(
+        api_key=api_key,
+        session_id=f"pathq_{section_id}_{int(time.time())}",
+        system_message=(
+            "You create written evaluation questions for aviation English (ATC communications) students. "
+            "Return STRICT JSON only: an array of exactly 5 objects with keys 'question' (in Spanish, asking about "
+            "the meaning/usage of an aviation English keyword or phrase) and 'expected_answer' (concise ideal answer in Spanish). "
+            "Questions must test understanding of the given keywords as used in real ATC communications."
+        ),
+    ).with_model("openai", "gpt-4.1")
+    response = await chat.send_message(UserMessage(text=f"Keywords: {', '.join(keywords)}"))
+    text = response.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    questions = json.loads(text)
+    written = [
+        {"id": str(uuid.uuid4()), "question": q["question"], "expected_answer": q["expected_answer"]}
+        for q in questions if q.get("question")
+    ]
+    await db.path_sections.update_one({"id": section_id}, {"$set": {"written_questions": written}})
+    return {"written_questions": written}
+
+async def _section_progress(section: dict, progress_map: dict, passed_map: dict):
+    """Compute a student's completion state for one section."""
+    videos = await db.videos.find({
+        "$or": [{"category_ids": section["category_id"]}, {"category_id": section["category_id"]}],
+        "is_published": {"$ne": False},
+    }).sort("created_at", 1).to_list(200)
+    video_list = []
+    completed_count = 0
+    for v in videos:
+        vd = serialize_doc(v)
+        p = progress_map.get(v["id"], {})
+        vd["completed"] = p.get("completed", False)
+        vd["watched_count"] = p.get("watched_count", 0)
+        if vd["completed"]:
+            completed_count += 1
+        video_list.append(vd)
+    written_passed = passed_map.get((section["id"], "written"), False)
+    audio_passed = passed_map.get((section["id"], "audio"), False)
+    videos_done = completed_count == len(video_list) and len(video_list) > 0 if video_list else True
+    section_completed = videos_done and written_passed and audio_passed
+    return video_list, completed_count, written_passed, audio_passed, section_completed
+
+@api_router.get("/path-sections/student/{access_code}")
+async def get_student_path_sections(access_code: str):
+    """Sections in order with unlock/completion state for a student."""
+    sections = await db.path_sections.find({"is_active": True}).sort("order", 1).to_list(100)
+    if not sections:
+        return {"sections": [], "in_progress": True}
+
+    progress_list = await db.user_progress.find({"access_code": access_code}).to_list(1000)
+    progress_map = {p["video_id"]: p for p in progress_list}
+    results = await db.path_eval_results.find({"access_code": access_code, "passed": True}).to_list(500)
+    passed_map = {(r["section_id"], r["eval_type"]): True for r in results}
+
+    out = []
+    previous_completed = True  # first section is always unlocked
+    for s in sections:
+        videos, completed_count, written_passed, audio_passed, section_completed = \
+            await _section_progress(s, progress_map, passed_map)
+        out.append({
+            "id": s["id"],
+            "name": s["name"],
+            "order": s["order"],
+            "category_id": s["category_id"],
+            "pass_score": s.get("pass_score", 60),
+            "has_written_questions": bool(s.get("written_questions")),
+            "keywords_count": len(s.get("keywords") or []),
+            "videos": videos,
+            "videos_completed": completed_count,
+            "written_passed": written_passed,
+            "audio_passed": audio_passed,
+            "completed": section_completed,
+            "unlocked": previous_completed,
+        })
+        previous_completed = section_completed
+    return {"sections": out, "in_progress": False}
+
+@api_router.get("/path-sections/{section_id}/written-eval")
+async def get_written_eval(section_id: str):
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    questions = [
+        {"id": q["id"], "question": q["question"]}
+        for q in section.get("written_questions") or []
+    ]
+    if not questions:
+        raise HTTPException(status_code=422, detail="Esta sección aún no tiene preguntas. Pide al administrador que las genere.")
+    return {"questions": questions, "pass_score": section.get("pass_score", 60)}
+
+class WrittenEvalSubmit(BaseModel):
+    answers: List[dict]  # [{question_id, answer}]
+
+@api_router.post("/path-sections/{section_id}/written-eval/{access_code}")
+async def submit_written_eval(section_id: str, access_code: str, body: WrittenEvalSubmit):
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    questions = {q["id"]: q for q in section.get("written_questions") or []}
+    pairs = []
+    for a in body.answers:
+        q = questions.get(a.get("question_id"))
+        if q:
+            pairs.append({"question": q["question"], "expected": q["expected_answer"], "answer": a.get("answer", "")})
+    if not pairs:
+        raise HTTPException(status_code=422, detail="No answers provided")
+
+    api_key = os.getenv("EMERGENT_LLM_KEY")
+    chat = LlmChat(
+        api_key=api_key,
+        session_id=f"pathgrade_{section_id}_{access_code}_{int(time.time())}",
+        system_message=(
+            "You grade a student's written answers about aviation English keywords. For each item compare the "
+            "student's answer to the expected answer (meaning matters, not exact wording; answers may be in Spanish "
+            "or English). Return STRICT JSON only: {\"scores\": [0-100 per item in order], \"feedback\": \"short overall feedback in Spanish\"}."
+        ),
+    ).with_model("openai", "gpt-4.1")
+    response = await chat.send_message(UserMessage(text=json.dumps(pairs, ensure_ascii=False)))
+    text = response.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    graded = json.loads(text)
+    scores = graded.get("scores", [])
+    score = round(sum(scores) / len(scores)) if scores else 0
+    pass_score = section.get("pass_score", 60)
+    passed = score >= pass_score
+
+    await db.path_eval_results.insert_one({
+        "id": str(uuid.uuid4()),
+        "access_code": access_code,
+        "section_id": section_id,
+        "eval_type": "written",
+        "score": score,
+        "passed": passed,
+        "created_at": datetime.utcnow(),
+    })
+    return {"score": score, "passed": passed, "pass_score": pass_score, "feedback": graded.get("feedback", "")}
+
+@api_router.get("/path-sections/{section_id}/audio-eval/{access_code}")
+async def get_audio_eval(section_id: str, access_code: str):
+    """Generate the audio evaluation: a listening phrase (radio audio to transcribe)
+    and a speaking phrase (student records reading it)."""
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    keywords = section.get("keywords") or []
+
+    api_key = os.getenv("EMERGENT_LLM_KEY")
+    chat = LlmChat(
+        api_key=api_key,
+        session_id=f"pathaudio_{section_id}_{access_code}_{int(time.time())}",
+        system_message=(
+            "You create ATC radio evaluation phrases for aviation English students. Return STRICT JSON only: "
+            "{\"listening_phrase\": \"realistic ATC transmission in English using some of the given keywords, max 20 words\", "
+            "\"speaking_phrase\": \"realistic pilot transmission in English using some of the given keywords, max 15 words\"}."
+        ),
+    ).with_model("openai", "gpt-4.1")
+    response = await chat.send_message(UserMessage(text=f"Keywords: {', '.join(keywords) if keywords else 'standard ATC phraseology'}"))
+    text = response.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    phrases = json.loads(text)
+    listening_phrase = phrases["listening_phrase"]
+    speaking_phrase = phrases["speaking_phrase"]
+
+    # Generate radio-effect audio for the listening part
+    audio_base64 = None
+    try:
+        tts = OpenAITextToSpeech(api_key=api_key)
+        audio_bytes = await tts.generate_speech(
+            text=listening_phrase, model="tts-1-hd", voice="onyx", speed=1.1
+        )
+        audio_base64 = base64.b64encode(apply_radio_effect(audio_bytes)).decode("utf-8")
+    except Exception as e:
+        logger.error(f"Audio eval TTS failed: {e}")
+
+    item = {
+        "id": str(uuid.uuid4()),
+        "section_id": section_id,
+        "access_code": access_code,
+        "listening_phrase": listening_phrase,
+        "speaking_phrase": speaking_phrase,
+        "created_at": datetime.utcnow(),
+    }
+    await db.path_audio_items.insert_one(item)
+    return {
+        "item_id": item["id"],
+        "audio_base64": audio_base64,
+        "speaking_phrase": speaking_phrase,
+        "pass_score": section.get("pass_score", 60),
+    }
+
+class AudioEvalSubmit(BaseModel):
+    item_id: str
+    listening_answer: str = ""
+    speaking_transcript: str = ""
+
+@api_router.post("/path-sections/{section_id}/audio-eval/{access_code}")
+async def submit_audio_eval(section_id: str, access_code: str, body: AudioEvalSubmit):
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    item = await db.path_audio_items.find_one({"id": body.item_id, "access_code": access_code})
+    if not item:
+        raise HTTPException(status_code=404, detail="Evaluation item not found")
+
+    api_key = os.getenv("EMERGENT_LLM_KEY")
+    chat = LlmChat(
+        api_key=api_key,
+        session_id=f"pathaudiograde_{body.item_id}",
+        system_message=(
+            "You grade an aviation English audio evaluation. Item 1 (listening): compare what the student wrote "
+            "against the actual transmitted phrase - grade comprehension 0-100 (minor spelling issues are fine). "
+            "Item 2 (speaking): compare the transcript of the student's spoken recording against the phrase they had "
+            "to say - grade accuracy 0-100. Return STRICT JSON only: "
+            "{\"listening_score\": int, \"speaking_score\": int, \"feedback\": \"short feedback in Spanish\"}."
+        ),
+    ).with_model("openai", "gpt-4.1")
+    payload = {
+        "listening_expected": item["listening_phrase"],
+        "listening_student_wrote": body.listening_answer,
+        "speaking_expected": item["speaking_phrase"],
+        "speaking_student_said": body.speaking_transcript,
+    }
+    response = await chat.send_message(UserMessage(text=json.dumps(payload, ensure_ascii=False)))
+    text = response.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    graded = json.loads(text)
+    score = round((graded.get("listening_score", 0) + graded.get("speaking_score", 0)) / 2)
+    pass_score = section.get("pass_score", 60)
+    passed = score >= pass_score
+
+    await db.path_eval_results.insert_one({
+        "id": str(uuid.uuid4()),
+        "access_code": access_code,
+        "section_id": section_id,
+        "eval_type": "audio",
+        "score": score,
+        "passed": passed,
+        "created_at": datetime.utcnow(),
+    })
+    return {
+        "score": score,
+        "passed": passed,
+        "pass_score": pass_score,
+        "listening_score": graded.get("listening_score", 0),
+        "speaking_score": graded.get("speaking_score", 0),
+        "listening_expected": item["listening_phrase"],
+        "feedback": graded.get("feedback", ""),
     }
 
 # Include the router in the main app

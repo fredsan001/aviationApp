@@ -1,0 +1,612 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { apiService } from '../../src/utils/api';
+
+interface Section {
+  id: string;
+  name: string;
+  category_id: string;
+  order: number;
+  keywords: string[];
+  pass_score: number;
+  written_questions: { id: string; question: string; expected_answer: string }[];
+  is_active: boolean;
+}
+
+export default function AdminPathSections() {
+  const [sections, setSections] = useState<Section[]>([]);
+  const [categories, setCategories] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [generatingId, setGeneratingId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // Create/edit modal
+  const [modalVisible, setModalVisible] = useState(false);
+  const [editingSection, setEditingSection] = useState<Section | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formCategoryId, setFormCategoryId] = useState('');
+  const [formKeywords, setFormKeywords] = useState('');
+  const [formPassScore, setFormPassScore] = useState('60');
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    try {
+      const [sectionsData, categoriesData] = await Promise.all([
+        apiService.getPathSections(),
+        apiService.getCategories(),
+      ]);
+      setSections(sectionsData);
+      setCategories(categoriesData);
+    } catch (e) {
+      console.error('Error loading sections:', e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openCreate = () => {
+    setEditingSection(null);
+    setFormName('');
+    setFormCategoryId(categories[0]?.id || '');
+    setFormKeywords('');
+    setFormPassScore('60');
+    setModalVisible(true);
+  };
+
+  const openEdit = (section: Section) => {
+    setEditingSection(section);
+    setFormName(section.name);
+    setFormCategoryId(section.category_id);
+    setFormKeywords((section.keywords || []).join(', '));
+    setFormPassScore(String(section.pass_score));
+    setModalVisible(true);
+  };
+
+  const saveSection = async () => {
+    if (!formName.trim() || !formCategoryId) {
+      Alert.alert('Faltan datos', 'Nombre y categoría son obligatorios');
+      return;
+    }
+    const keywords = formKeywords.split(',').map(k => k.trim()).filter(Boolean);
+    const passScore = Math.max(0, Math.min(100, parseInt(formPassScore, 10) || 60));
+    setSaving(true);
+    try {
+      if (editingSection) {
+        await apiService.updatePathSection(editingSection.id, {
+          name: formName.trim(),
+          category_id: formCategoryId,
+          keywords,
+          pass_score: passScore,
+        });
+      } else {
+        await apiService.createPathSection({
+          name: formName.trim(),
+          category_id: formCategoryId,
+          order: sections.length,
+          keywords,
+          pass_score: passScore,
+        });
+      }
+      setModalVisible(false);
+      await loadData();
+    } catch (e) {
+      Alert.alert('Error', 'No se pudo guardar la sección');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = (section: Section) => {
+    const doDelete = async () => {
+      try {
+        await apiService.deletePathSection(section.id);
+        await loadData();
+      } catch (e) {
+        Alert.alert('Error', 'No se pudo eliminar');
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`¿Eliminar la sección "${section.name}"?`)) doDelete();
+    } else {
+      Alert.alert('Eliminar Sección', `¿Eliminar "${section.name}"?`, [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Eliminar', style: 'destructive', onPress: doDelete },
+      ]);
+    }
+  };
+
+  const generateQuestions = async (section: Section) => {
+    if (!section.keywords?.length) {
+      Alert.alert('Sin palabras clave', 'Agrega palabras clave a la sección primero (editar).');
+      return;
+    }
+    setGeneratingId(section.id);
+    try {
+      await apiService.generateSectionQuestions(section.id);
+      await loadData();
+      setExpandedId(section.id);
+    } catch (e) {
+      Alert.alert('Error', 'No se pudieron generar las preguntas');
+    } finally {
+      setGeneratingId(null);
+    }
+  };
+
+  const updateQuestion = (section: Section, qId: string, field: 'question' | 'expected_answer', value: string) => {
+    setSections(prev => prev.map(s => {
+      if (s.id !== section.id) return s;
+      return {
+        ...s,
+        written_questions: s.written_questions.map(q =>
+          q.id === qId ? { ...q, [field]: value } : q
+        ),
+      };
+    }));
+  };
+
+  const saveQuestions = async (section: Section) => {
+    const current = sections.find(s => s.id === section.id);
+    if (!current) return;
+    setSaving(true);
+    try {
+      await apiService.updatePathSection(section.id, { written_questions: current.written_questions });
+      Alert.alert('Guardado', 'Preguntas actualizadas');
+    } catch (e) {
+      Alert.alert('Error', 'No se pudieron guardar las preguntas');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const moveSection = async (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= sections.length) return;
+    const reordered = [...sections];
+    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    setSections(reordered);
+    try {
+      await Promise.all(
+        reordered.map((s, i) => apiService.updatePathSection(s.id, { order: i }))
+      );
+    } catch (e) {
+      loadData();
+    }
+  };
+
+  const categoryName = (id: string) => categories.find(c => c.id === id)?.name || '—';
+
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#FF9800" />
+      </View>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container} edges={['bottom']}>
+      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 100 }}>
+        <Text style={styles.intro}>
+          Crea secciones que los alumnos desbloquean en orden. Cada sección requiere completar
+          sus videos y aprobar las evaluaciones escrita y de audio.
+        </Text>
+
+        {sections.length === 0 && (
+          <View style={styles.emptyBox}>
+            <Ionicons name="map-outline" size={48} color="#444" />
+            <Text style={styles.emptyText}>No hay secciones creadas</Text>
+          </View>
+        )}
+
+        {sections.map((section, index) => (
+          <View key={section.id} style={styles.sectionCard}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.orderCol}>
+                <TouchableOpacity onPress={() => moveSection(index, -1)} style={styles.moveBtn}>
+                  <Ionicons name="chevron-up" size={16} color="#888" />
+                </TouchableOpacity>
+                <Text style={styles.orderText}>{index + 1}</Text>
+                <TouchableOpacity onPress={() => moveSection(index, 1)} style={styles.moveBtn}>
+                  <Ionicons name="chevron-down" size={16} color="#888" />
+                </TouchableOpacity>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionName}>{section.name}</Text>
+                <Text style={styles.sectionMeta}>
+                  {categoryName(section.category_id)} · Aprobar: {section.pass_score}% · {section.keywords?.length || 0} palabras clave
+                </Text>
+              </View>
+              <TouchableOpacity style={styles.iconBtn} onPress={() => openEdit(section)}>
+                <Ionicons name="pencil" size={18} color="#2196F3" />
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.iconBtn} onPress={() => confirmDelete(section)}>
+                <Ionicons name="trash" size={18} color="#F44336" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.questionActions}>
+              <TouchableOpacity
+                style={styles.generateBtn}
+                onPress={() => generateQuestions(section)}
+                disabled={generatingId === section.id}
+              >
+                {generatingId === section.id ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="sparkles" size={15} color="#fff" />
+                )}
+                <Text style={styles.generateBtnText}>
+                  {section.written_questions?.length ? 'Regenerar preguntas (IA)' : 'Generar preguntas (IA)'}
+                </Text>
+              </TouchableOpacity>
+              {section.written_questions?.length > 0 && (
+                <TouchableOpacity
+                  style={styles.expandBtn}
+                  onPress={() => setExpandedId(expandedId === section.id ? null : section.id)}
+                >
+                  <Text style={styles.expandBtnText}>
+                    {section.written_questions.length} preguntas
+                  </Text>
+                  <Ionicons
+                    name={expandedId === section.id ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color="#FF9800"
+                  />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {expandedId === section.id && section.written_questions?.length > 0 && (
+              <View style={styles.questionsBox}>
+                {section.written_questions.map((q, qIdx) => (
+                  <View key={q.id} style={styles.questionItem}>
+                    <Text style={styles.questionLabel}>Pregunta {qIdx + 1}</Text>
+                    <TextInput
+                      style={styles.questionInput}
+                      value={q.question}
+                      onChangeText={(t) => updateQuestion(section, q.id, 'question', t)}
+                      multiline
+                    />
+                    <Text style={styles.questionLabel}>Respuesta esperada</Text>
+                    <TextInput
+                      style={styles.questionInput}
+                      value={q.expected_answer}
+                      onChangeText={(t) => updateQuestion(section, q.id, 'expected_answer', t)}
+                      multiline
+                    />
+                  </View>
+                ))}
+                <TouchableOpacity
+                  style={styles.saveQuestionsBtn}
+                  onPress={() => saveQuestions(section)}
+                  disabled={saving}
+                >
+                  {saving ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={styles.saveQuestionsBtnText}>Guardar preguntas</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        ))}
+      </ScrollView>
+
+      <TouchableOpacity style={styles.fab} onPress={openCreate}>
+        <Ionicons name="add" size={28} color="#fff" />
+      </TouchableOpacity>
+
+      {/* Create/Edit Modal */}
+      <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>
+              {editingSection ? 'Editar Sección' : 'Nueva Sección'}
+            </Text>
+            <ScrollView>
+              <Text style={styles.fieldLabel}>Nombre</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={formName}
+                onChangeText={setFormName}
+                placeholder="Ej: Nivel 1 - Ground Operations"
+                placeholderTextColor="#555"
+              />
+              <Text style={styles.fieldLabel}>Categoría de videos</Text>
+              <View style={styles.categoryPicker}>
+                {categories.map(c => (
+                  <TouchableOpacity
+                    key={c.id}
+                    style={[styles.categoryOption, formCategoryId === c.id && styles.categoryOptionActive]}
+                    onPress={() => setFormCategoryId(c.id)}
+                  >
+                    <Text style={[styles.categoryOptionText, formCategoryId === c.id && { color: '#fff' }]}>
+                      {c.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.fieldLabel}>Palabras clave (separadas por coma)</Text>
+              <TextInput
+                style={[styles.fieldInput, { minHeight: 60 }]}
+                value={formKeywords}
+                onChangeText={setFormKeywords}
+                placeholder="cleared for takeoff, hold short, taxi via..."
+                placeholderTextColor="#555"
+                multiline
+              />
+              <Text style={styles.fieldLabel}>Puntaje mínimo para aprobar (%)</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={formPassScore}
+                onChangeText={setFormPassScore}
+                keyboardType="number-pad"
+                maxLength={3}
+              />
+            </ScrollView>
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalVisible(false)}>
+                <Text style={styles.cancelBtnText}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saveBtn} onPress={saveSection} disabled={saving}>
+                {saving ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.saveBtnText}>Guardar</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#121212',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#121212',
+  },
+  content: {
+    flex: 1,
+    padding: 16,
+  },
+  intro: {
+    color: '#888',
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 16,
+  },
+  emptyBox: {
+    alignItems: 'center',
+    padding: 40,
+    gap: 12,
+  },
+  emptyText: {
+    color: '#666',
+    fontSize: 15,
+  },
+  sectionCard: {
+    backgroundColor: '#1E1E1E',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 14,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  orderCol: {
+    alignItems: 'center',
+  },
+  moveBtn: {
+    padding: 2,
+  },
+  orderText: {
+    color: '#FF9800',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  sectionName: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  sectionMeta: {
+    color: '#888',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  iconBtn: {
+    padding: 8,
+  },
+  questionActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+  },
+  generateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#9C27B0',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 8,
+    minHeight: 40,
+  },
+  generateBtnText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  expandBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 8,
+  },
+  expandBtnText: {
+    color: '#FF9800',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  questionsBox: {
+    marginTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#2A2A2A',
+    paddingTop: 12,
+  },
+  questionItem: {
+    marginBottom: 14,
+  },
+  questionLabel: {
+    color: '#888',
+    fontSize: 11,
+    marginBottom: 4,
+    marginTop: 6,
+  },
+  questionInput: {
+    backgroundColor: '#2A2A2A',
+    borderRadius: 8,
+    padding: 10,
+    color: '#fff',
+    fontSize: 13,
+    minHeight: 44,
+    textAlignVertical: 'top',
+  },
+  saveQuestionsBtn: {
+    backgroundColor: '#4CAF50',
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  saveQuestionsBtnText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  fab: {
+    position: 'absolute',
+    right: 20,
+    bottom: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#FF9800',
+    justifyContent: 'center',
+    alignItems: 'center',
+    elevation: 6,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.8)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: '#1E1E1E',
+    borderRadius: 16,
+    padding: 20,
+    maxHeight: '85%',
+  },
+  modalTitle: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 16,
+  },
+  fieldLabel: {
+    color: '#888',
+    fontSize: 12,
+    marginBottom: 6,
+    marginTop: 10,
+  },
+  fieldInput: {
+    backgroundColor: '#2A2A2A',
+    borderRadius: 10,
+    padding: 12,
+    color: '#fff',
+    fontSize: 14,
+  },
+  categoryPicker: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  categoryOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: '#2A2A2A',
+  },
+  categoryOptionActive: {
+    backgroundColor: '#FF9800',
+  },
+  categoryOptionText: {
+    color: '#888',
+    fontSize: 13,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 20,
+  },
+  cancelBtn: {
+    flex: 1,
+    padding: 13,
+    borderRadius: 10,
+    backgroundColor: '#2A2A2A',
+    alignItems: 'center',
+    minHeight: 46,
+    justifyContent: 'center',
+  },
+  cancelBtnText: {
+    color: '#888',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  saveBtn: {
+    flex: 1,
+    padding: 13,
+    borderRadius: 10,
+    backgroundColor: '#FF9800',
+    alignItems: 'center',
+    minHeight: 46,
+    justifyContent: 'center',
+  },
+  saveBtnText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+});

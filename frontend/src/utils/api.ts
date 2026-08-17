@@ -179,7 +179,7 @@ export const apiService = {
     const response = await api.get(url);
     return response.data;
   },
-  simulateATC: async (scenarioId: string, pilotMessage: string, sessionId: string, callsign?: string, aircraftType?: string, radioRealism: boolean = true) => {
+  simulateATC: async (scenarioId: string, pilotMessage: string, sessionId: string, callsign?: string, aircraftType?: string, radioRealism: boolean = true, pilotFrequency?: string) => {
     const response = await api.post('/atc/simulate', {
       scenario_id: scenarioId,
       pilot_message: pilotMessage,
@@ -187,6 +187,7 @@ export const apiService = {
       callsign,
       aircraft_type: aircraftType,
       radio_realism: radioRealism,
+      pilot_frequency: pilotFrequency,
     });
     return response.data;
   },
@@ -285,6 +286,52 @@ export const apiService = {
   },
   getLearningPathVideos: async (accessCode: string) => {
     const response = await api.get(`/learning-path/videos/${accessCode}`);
+    return response.data;
+  },
+
+  // Path Sections (levels with evaluations)
+  getPathSections: async () => {
+    const response = await api.get('/path-sections');
+    return response.data;
+  },
+  createPathSection: async (data: { name: string; category_id: string; order: number; keywords: string[]; pass_score: number }) => {
+    const response = await api.post('/path-sections', data);
+    return response.data;
+  },
+  updatePathSection: async (id: string, data: any) => {
+    const response = await api.put(`/path-sections/${id}`, data);
+    return response.data;
+  },
+  deletePathSection: async (id: string) => {
+    const response = await api.delete(`/path-sections/${id}`);
+    return response.data;
+  },
+  generateSectionQuestions: async (id: string) => {
+    const response = await api.post(`/path-sections/${id}/generate-questions`, {}, { timeout: 90000 });
+    return response.data;
+  },
+  getStudentPathSections: async (accessCode: string) => {
+    const response = await api.get(`/path-sections/student/${accessCode}`);
+    return response.data;
+  },
+  getWrittenEval: async (sectionId: string) => {
+    const response = await api.get(`/path-sections/${sectionId}/written-eval`);
+    return response.data;
+  },
+  submitWrittenEval: async (sectionId: string, accessCode: string, answers: { question_id: string; answer: string }[]) => {
+    const response = await api.post(`/path-sections/${sectionId}/written-eval/${accessCode}`, { answers }, { timeout: 90000 });
+    return response.data;
+  },
+  getAudioEval: async (sectionId: string, accessCode: string) => {
+    const response = await api.get(`/path-sections/${sectionId}/audio-eval/${accessCode}`, { timeout: 90000 });
+    return response.data;
+  },
+  submitAudioEval: async (sectionId: string, accessCode: string, itemId: string, listeningAnswer: string, speakingTranscript: string) => {
+    const response = await api.post(`/path-sections/${sectionId}/audio-eval/${accessCode}`, {
+      item_id: itemId,
+      listening_answer: listeningAnswer,
+      speaking_transcript: speakingTranscript,
+    }, { timeout: 90000 });
     return response.data;
   },
   

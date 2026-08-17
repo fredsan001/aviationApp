@@ -36,6 +36,18 @@ export default function StudentLayout() {
           title: 'Favoritos',
         }} 
       />
+      <Stack.Screen 
+        name="review" 
+        options={{ 
+          headerShown: false,
+        }} 
+      />
+      <Stack.Screen 
+        name="section-eval" 
+        options={{ 
+          headerShown: false,
+        }} 
+      />
     </Stack>
   );
 }
