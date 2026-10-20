@@ -1,64 +1,67 @@
-# Entrenador de Comunicaciones ATC (nuevo simulador AeroEnglish)
+# Cartas reales FAA en el Entrenador ATC (mapa VFR seccional + área terminal)
 
-Reemplazo del simulador ATC actual por un entrenador con mapa de situación, radio y transpondedor funcionales, conversación por voz con el controlador e instructor, y una evaluación por evidencias al terminar.
-La Fase 1 construye una experiencia vertical completa y comprobable (una sola operación: Llegada VFR en espacio aéreo Class D) de punta a punta; el resto de operaciones y herramientas llegan en fases posteriores.
+El mapa esquemático del escenario de Llegada VFR se reemplaza por cartas aeronáuticas reales de la FAA de EE.UU.: al alejar el zoom se ve la carta VFR seccional y al acercar aparece la carta de área terminal (TAC), con tu avión y el tráfico moviéndose sobre la carta real.
+El escenario se ancla a un aeropuerto real Clase D de EE.UU., manteniendo toda la mecánica de radio, objetivos, instructor y evaluación que ya existe.
 
 ## Para quién es
-Alumnos de AeroEnglish que ya practican con videos y Listening Test y quieren entrenar comunicaciones ATC reales: hablar por radio, leer de vuelta instrucciones, usar el transpondedor y recibir una evaluación clara de su desempeño. También para el instructor/administrador, que más adelante podrá crear y ajustar escenarios.
+Alumnos de AeroEnglish que entrenan comunicaciones ATC y quieren practicar sobre cartas reales (como lo hace un piloto), ubicándose en un aeropuerto real mientras hablan por radio, leen instrucciones e integran el circuito.
 
 ## Funcionalidad principal y experiencia
-- **Catálogo de escenarios**: tarjetas con nombre, objetivo, tipo de operación, entorno, aeropuerto de entrenamiento, dificultad, duración estimada, tu progreso y tu mejor resultado. En la Fase 1 hay un escenario jugable real (Llegada VFR Class D); los demás aparecen como "próximamente", no como terminados.
-- **Briefing y configuración**: antes de empezar ves la misión, objetivos, posición inicial, pista, meteorología de entrenamiento, ATIS, frecuencias y criterios para terminar. Eliges tu aeronave y tu matrícula (callsign); esa configuración se conserva durante toda la sesión.
-- **Chequeo de audio y micrófono**: se pide permiso de micrófono solo aquí (no al abrir cualquier pantalla), se prueba el audio y se ofrece modo de texto si no hay micrófono.
-- **Sesión en vivo** con tres zonas:
-  - **Mapa de situación** (diagrama esquemático del aeropuerto y el circuito, claramente rotulado como entorno de entrenamiento): tu avión se mueve por la ruta con el tiempo, con rumbo, altitud y velocidad; el tráfico del escenario se distingue de tu avión; zoom, desplazamiento y centrado; barra con tiempo, velocidad (kt), altitud (ft), rumbo y callsign.
-  - **Radio y transpondedor funcionales**: frecuencia activa y standby, intercambio, ingreso de frecuencia y "autotune" (prepara en standby la frecuencia esperada), ATIS que se puede repetir; transpondedor de 4 dígitos, VFR e IDENT. Las comunicaciones van a la frecuencia realmente sintonizada: en una frecuencia incorrecta no responde el control correcto (silencio o aviso del instructor según el modo). Un "handoff" exige que tú sintonices la nueva frecuencia antes de contactar.
-  - **Objetivos, log de comunicaciones e instructor**: lista de tareas con estado (pendiente, en curso, correcto, necesita corrección); historial de la conversación diferenciando piloto, control e instructor; comentarios del instructor ligados a cada transmisión.
-- **Voz**: el controlador habla con voces realistas y distintas por instalación (Ground, Tower, Approach, ATIS). Hablas con botón PTT de dos toques (primer toque graba, segundo envía) y, en escritorio, con la barra espaciadora cuando no estás escribiendo en un campo. Siempre hay alternativa de texto. Repetir la última transmisión, ajustar volumen/velocidad y un efecto de radio suave.
-- **Dos modos**: guiado (con ayudas y objetivos visibles) y evaluación (ayudas reducidas). Pedir ayuda o escribir en vez de hablar queda registrado para interpretar el resultado con justicia.
-- **Debriefing (evaluación final)**: valoración global cualitativa y cuatro dimensiones — Procedimiento, Comprensión, Fraseología y Entrega (Delivery) — cada hallazgo con evidencia ligada a una transmisión u objetivo concreto. Métricas de ritmo, tiempo de respuesta y brevedad (con "N/A" cuando no hay datos suficientes, p. ej. si usaste texto). Transcripción anotada y recomendaciones de práctica. Se puede reabrir después de cerrar la app; repetir crea un intento nuevo sin borrar el anterior. Si un objetivo crítico falla, la valoración global lo refleja aunque lo demás esté bien.
-- **Historial**: tus intentos con escenario, fecha, duración, resultado y acceso al debrief, con tu tendencia real (sin datos de ejemplo mezclados).
-- **Reglas honestas de evaluación**: el servidor es la fuente de verdad. No se da una nota fija inventada si algo falla; se muestra "no disponible" y se puede reintentar. Silencio o audio no entendible no reciben automáticamente mala nota: se pide repetir. Salir de la sesión sin terminar pide confirmación y no la marca como "vuelo completado".
+- **Cartas reales de la FAA (gratuitas y de dominio público)**: carta VFR seccional y carta de área terminal (TAC) oficiales de EE.UU., mostradas como fondo del mapa del escenario.
+- **Zoom multinivel estilo mapa real (3 niveles, como en tu grabación de referencia)**:
+  - Muy **alejado** → **carta VFR seccional** (vista amplia de la zona).
+  - Zoom **medio** → **carta de área terminal (TAC)** (más detalle alrededor del aeropuerto y su circuito).
+  - Muy **acercado** → **diagrama de aeropuerto** oficial (pistas, calles de rodaje, rampas, terminal), como en el video.
+  - Transición automática y fluida entre niveles según el zoom, centrada en tu avión.
+- **Tu avión sobre la carta real**: símbolo de avión orientado al rumbo, centrado, con una **estela** que marca su recorrido; el avión se mueve por su ruta en coordenadas reales (posición, rumbo, altitud, velocidad) y el tráfico del escenario se distingue claramente.
+- **Barra superior de datos (HUD)**: tiempo transcurrido con control de **aceleración de tiempo** (ej. 1x/4x/16x), velocidad (KTS), altitud (ALT), rumbo (HDG) y la **frecuencia activa** sintonizada.
+- **Tarjeta de vuelo (flight strip)**: tarjeta con aeropuerto actual, tipo de operación (ej. "Llegada VFR"), letra de ATIS y pista en uso.
+- **Aeropuerto real Clase D**: el escenario de Llegada VFR se ubica en un aeropuerto real de EE.UU. que esté cubierto tanto por la carta seccional como por la TAC (propuesta: **Van Nuys — KVNY**, en el área terminal de Los Ángeles; es un aeropuerto Clase D muy usado por aviación general). La torre, frecuencias, pista e información se alinean con ese aeropuerto real.
+- **Controles de mapa**: zoom y desplazamiento con el dedo, botón para **centrar en tu avión** (abajo a la derecha, como en el video), y una etiqueta visible de qué carta se está mostrando (Seccional / Terminal / Diagrama) y su fecha de vigencia.
+- **Rótulo de uso**: aviso claro de que es **material de entrenamiento** y no debe usarse para navegación real.
+- **Resto del entrenador sin cambios**: radio y transpondedor funcionales, objetivos, log de comunicaciones, instructor, modos guiado/evaluación, debrief e historial siguen funcionando igual; solo cambia el mapa de este escenario.
+- **Rendimiento en el teléfono**: la carta se descarga por mosaicos y solo se incluye el área alrededor del aeropuerto/circuito (no todo EE.UU.), para que cargue rápido.
 
 ## Flujo del usuario
-1. El alumno entra al apartado ATC y ve el catálogo.
-2. Abre el escenario de Llegada VFR Class D y revisa el briefing; elige aeronave y callsign.
-3. Pasa al chequeo de audio/micrófono (o elige modo texto).
-4. Comienza la sesión: contacta por radio, lee de vuelta instrucciones, sintoniza frecuencias, ajusta el transpondedor y sigue los objetivos mientras su avión avanza por el circuito.
-5. Al terminar, ve el debrief con la valoración, las cuatro dimensiones, la transcripción anotada y las recomendaciones.
-6. El intento queda en su historial; puede repetirlo para mejorar sin perder los anteriores.
+1. El alumno abre el escenario de **Llegada VFR** (ahora en el aeropuerto real Clase D).
+2. En la sesión ve la carta VFR real con su avión encima; empieza alejado (carta seccional).
+3. A medida que se acerca al aeropuerto o hace zoom, el mapa cambia a la carta de área terminal con más detalle.
+4. Sintoniza la radio, contacta a la torre, integra el circuito y sigue los objetivos mientras su avión avanza sobre la carta real.
+5. Puede desplazar el mapa, hacer zoom y centrar en su avión en cualquier momento.
+6. Al terminar, recibe el debrief con la evaluación, igual que hoy.
 
 ## Sensación de UI/UX
-- Estilo oscuro de alto contraste, inspirado en la composición de la referencia (OpusATC/Flight-Insight) pero con identidad y contenido propios de AeroEnglish: fondo casi negro azulado, paneles con bordes finos y esquinas suaves, tipografía clara con jerarquía marcada. Colores por rol: azul para ATC, cian para piloto, ámbar para instructor, verde para cumplimiento.
-- En pantallas amplias, tres columnas: izquierda con misión/objetivos arriba y radio/transpondedor abajo; centro con el mapa; derecha con el log y el instructor.
-- En móvil, una sola columna con barra inferior (Mapa, Radio, Logs y PTT); el botón PTT siempre alcanzable sin tapar el contenido; se respetan áreas seguras y teclado; controles táctiles grandes y legibles.
-- El debrief muestra una puntuación global visual (anillo), las cuatro dimensiones y la transcripción anotada, con bloques por fase desplegables.
+- Inspirada en tu grabación de referencia (estilo OpusATC): la carta ocupa toda la pantalla como mapa real, con una **barra superior** de datos (tiempo + aceleración, KTS, ALT, HDG, frecuencia) y una **tarjeta de vuelo** anclada abajo a la izquierda.
+- Símbolo de avión nítido orientado al rumbo con **estela** de recorrido; tu avión en cian y el tráfico en rojo, coherente con el estilo oscuro actual del entrenador.
+- Panel inferior con la **instrucción/objetivo actual** y la lista de tareas marcables (igual que hoy, sobre la carta).
+- Botón **centrar en avión** abajo a la derecha; etiqueta discreta arriba con la carta vigente (Seccional / Terminal / Diagrama) y su fecha.
+- Transición de carta suave al hacer zoom entre los tres niveles, sin parpadeo brusco.
+- Controles táctiles grandes que no tapan la carta ni el botón de hablar/escribir.
 
 ## Fases de implementación
 **Fase 1 (MVP — se construye ahora):**
-- Nuevo módulo ATC accesible desde el acceso actual al simulador, con el simulador viejo conservado detrás de una bandera para poder revertir; sin publicar a producción automáticamente.
-- Un escenario jugable completo: **Llegada VFR Class D** en aeropuerto/entorno de entrenamiento ficticio claramente rotulado.
-- Catálogo, briefing + configuración (aeronave y callsign), chequeo de audio/micrófono, sesión en vivo (mapa esquemático con avión en movimiento y tráfico, radio y transpondedor funcionales, objetivos, log, instructor), voz con ElevenLabs (TTS + transcripción) y alternativa de texto, modos guiado y evaluación, debrief real con las cuatro dimensiones e historial.
-- Reglas verificables: frecuencia incorrecta sin respuesta correcta, handoff con sintonización manual, IDENT solo al accionarlo, readback evaluado contra la autorización emitida, sin notas inventadas.
+- Reemplazar el mapa esquemático del escenario de Llegada VFR por la carta real de la FAA del aeropuerto real Clase D elegido, con **tres niveles** al hacer zoom: seccional (lejos) → área terminal/TAC (medio) → diagrama de aeropuerto (cerca), con transición automática.
+- Avión propio y tráfico ubicados por coordenadas reales sobre la carta, con zoom, desplazamiento, estela y centrado en el avión.
+- Barra superior (tiempo + aceleración, KTS, ALT, HDG, frecuencia) y tarjeta de vuelo; etiqueta de carta/vigencia y rótulo de "material de entrenamiento".
+- Cobertura de cartas limitada al área del aeropuerto/circuito para buen rendimiento.
 
 **Fase 2 (después):**
-- Escenarios adicionales con el mismo motor: Salida/Rodaje VFR Class D, Flight Following y Operación sin torre.
-- Tutorial interactivo paso a paso, constructor de vuelos (parámetros compatibles), y panel de administración para crear/editar escenarios con validación y versionado.
-- Tema claro con preferencia guardada, pulido de la experiencia móvil, tráfico de radio de fondo y niveles del efecto de radio (apagado/suave/intenso).
+- Escenario de **rodaje/salida sobre el diagrama de aeropuerto** con ruta de taxi resaltada (como en tu grabación de referencia).
+- Capa de carta IFR y control de opacidad de la carta.
+- Más aeropuertos reales Clase D (cada escenario nuevo con su carta correspondiente).
+- Actualización de las cartas cuando la FAA publica un nuevo ciclo (cada 56 días).
 
 **Fase 3 (después):**
-- Más clases de espacio aéreo (Class B/C), operaciones IFR y emergencias como paquetes de escenarios.
-- Cartas/datos aeronáuticos reales si se dispone de una fuente con licencia vigente; tráfico más avanzado; analítica y tendencias más profundas; selección conmutable del proveedor de voz (ElevenLabs/OpenAI) desde configuración.
+- Capas interactivas (espacios aéreos, radioayudas, fijos) encima de la carta.
+- Modo "carta en sesión libre" fuera del escenario guiado.
+- Posible soporte de cartas de otros países si se consigue una fuente con licencia vigente.
 
 ## Supuestos (decisiones tomadas sin preguntar)
-- El nuevo entrenador **reemplaza** al simulador ATC actual, pero el anterior se conserva accesible internamente como camino de reversión; los cambios no se publican solos a producción.
-- **Voz con ElevenLabs** como proveedor principal (síntesis y transcripción). El alumno/administrador aporta una **API key propia de ElevenLabs** (tiene costo por uso; la Emergent Key no aplica para ElevenLabs). Se elegirán voces realistas de ElevenLabs, distintas por instalación (Ground/Tower/Approach/ATIS), y los identificadores de voz serán configurables. No se usarán voces, logos, textos ni activos privados de OpusATC; "parecido a OpusATC" se refiere a la composición y a voces comparables, no a copiar sus activos.
-- Entorno de entrenamiento **ficticio y claramente rotulado** (sin cartas ni coordenadas del mundo real en el MVP); mapa esquemático del aeropuerto y el circuito.
-- La conversación ATC es en **inglés**; las explicaciones del instructor y la interfaz en **español** (opción de inglés en una fase posterior), sin mezclar idiomas de forma arbitraria.
-- Protección por **código de acceso** como propietario de la sesión (validación en el servidor) en el MVP; la reforma completa de sesión/roles de toda la app queda para una fase posterior.
-- Conjunto reducido de aeronaves tipo aviación general + callsign personalizado; **modos guiado y evaluación** en el MVP, modo libre después.
-- Se **conservan** biblioteca de videos, subtítulos, favoritos, Listening Test, alumnos, códigos e historial; nada de eso se reconstruye ni se borra.
-- El progreso del simulador es **independiente** de los contadores de videos.
-- En el MVP se guarda la **transcripción** necesaria para el historial; el audio crudo no se retiene más allá de su procesamiento (política de retención ampliable después).
-- El costo de uso de ElevenLabs corre por la **key del usuario**.
-- Para ver esto en producción y en teléfonos habrá que **volver a desplegar y generar nuevos builds**; la voz/PTT y el micrófono se prueban en dispositivo real (la vista web solo valida parte del flujo).
+- Se usan **únicamente cartas oficiales de la FAA de EE.UU.** (seccional VFR, área terminal/TAC y **diagrama de aeropuerto**), todas de dominio público y gratuitas; no se usan cartas de otros países en el MVP.
+- El escenario de Llegada VFR Clase D **se ancla a un aeropuerto real de EE.UU.** que tenga los tres niveles de carta. Tu grabación de referencia usa **Easterwood (KCLL)**, pero KCLL **no** está bajo un área Clase B, así que **no tiene carta de área terminal (TAC)** (solo seccional + diagrama). Para que sí tengas "TAC al acercar" como pediste, se propone **Van Nuys (KVNY)**, dentro del área terminal de Los Ángeles (tiene seccional + TAC + diagrama). Si prefieres KCLL u otro aeropuerto, se ajusta (en aeropuertos sin TAC el zoom medio muestra la seccional con más acercamiento).
+- El escenario ficticio actual ("Vega Field") **queda retirado** de este escenario y se sustituye por el aeropuerto real; los demás escenarios ("Próximamente") no se ven afectados.
+- El cambio aplica **solo al mapa** de este escenario; la mecánica de radio, objetivos, instructor y evaluación no se altera.
+- La cobertura de cartas se **limita al área alrededor del aeropuerto y su circuito** (no todo el país) para que el teléfono cargue rápido; funciona dentro de esa zona de entrenamiento.
+- El MVP usa un **ciclo de carta vigente al momento de construir**; la actualización automática por ciclo FAA queda para una fase posterior.
+- La **voz (ElevenLabs)** es independiente de este cambio y sigue pendiente de tu API key; el entrenador funciona en modo texto hasta que la actives.
+- Para ver esto en producción y en teléfonos habrá que **volver a desplegar y generar nuevos builds**.

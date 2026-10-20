@@ -142,22 +142,50 @@ def phonetic(callsign: str) -> str:
 # ---------------------------------------------------------------------------
 # Scenario catalog — one playable + several "coming soon"
 # ---------------------------------------------------------------------------
-VEGA = {
-    "icao": "KVEG",
-    "name": "Vega Field (TRAINING)",
+VNY = {
+    "icao": "KVNY",
+    "name": "Van Nuys",
     "class": "D",
-    "runway": "27",
-    "pattern_alt_ft": 1000,
-    "field_elev_ft": 600,
+    "runway": "16L",
+    "pattern_alt_ft": 1800,
+    "field_elev_ft": 802,
     "atis_letter": "Bravo",
-    "weather": "Wind 270 at 8, visibility 10, few clouds 5000, altimeter 29.98",
+    "weather": "Wind 290 at 7, visibility 10, few clouds 4000, altimeter 29.95",
     "frequencies": {
-        "ATIS": "127.250",
+        "ATIS": "118.450",
         "Ground": "121.700",
-        "Tower": "118.300",
-        "Approach": "124.500",
+        "Tower": "119.300",
+        "Approach": "134.200",
+    },
+    "center": {"lat": 34.2098, "lon": -118.4898},
+    "runways": [
+        {"id": "16R/34L", "lat1": 34.2320, "lon1": -118.4894, "lat2": 34.2010, "lon2": -118.4840},
+        {"id": "16L/34R", "lat1": 34.2286, "lon1": -118.4954, "lat2": 34.2112, "lon2": -118.4924},
+    ],
+    "charts": {
+        "sectional_service": "VFR_Sectional",
+        "tac_service": "VFR_Terminal",
+        "attribution": "FAA Aeronautical Charts (public domain)",
+        "effective": "Ciclo FAA vigente",
     },
 }
+
+# Left downwind arrival to runway 16L, approaching from the east (real lat/lon)
+VNY_ROUTE = [
+    {"lat": 34.2150, "lon": -118.3000, "alt_ft": 2500, "hdg": 270, "spd_kt": 110, "label": "10 mi Este"},
+    {"lat": 34.2150, "lon": -118.4300, "alt_ft": 1800, "hdg": 270, "spd_kt": 100, "label": "Entrada circuito"},
+    {"lat": 34.2080, "lon": -118.4820, "alt_ft": 1800, "hdg": 340, "spd_kt": 95, "label": "Viento en cola izq"},
+    {"lat": 34.2320, "lon": -118.4810, "alt_ft": 1600, "hdg": 340, "spd_kt": 90, "label": "Mitad viento en cola"},
+    {"lat": 34.2360, "lon": -118.4900, "alt_ft": 1300, "hdg": 250, "spd_kt": 85, "label": "Base"},
+    {"lat": 34.2286, "lon": -118.4954, "alt_ft": 1000, "hdg": 160, "spd_kt": 75, "label": "Final 16L"},
+    {"lat": 34.2140, "lon": -118.4930, "alt_ft": 802, "hdg": 160, "spd_kt": 65, "label": "Toma 16L"},
+]
+VNY_TRAFFIC = [
+    {"id": "traffic1", "label": "Tráfico (Cessna)", "path": [
+        {"lat": 34.2000, "lon": -118.5200}, {"lat": 34.2150, "lon": -118.5000},
+        {"lat": 34.2300, "lon": -118.4850}, {"lat": 34.2450, "lon": -118.4700},
+    ]},
+]
 
 SCENARIOS = {
     "vfr_arrival_classd": {
@@ -165,57 +193,46 @@ SCENARIOS = {
         "name": "Llegada VFR — Espacio Clase D",
         "objective": "Contactar a la torre e integrarte al circuito para aterrizar en un aeropuerto Clase D.",
         "operation": "Llegada VFR",
-        "environment": "Diurno, VMC (entorno de entrenamiento ficticio)",
-        "airport": VEGA,
+        "environment": "Diurno, VMC (aeropuerto real — material de entrenamiento)",
+        "airport": VNY,
         "difficulty": "Básico",
         "est_minutes": 7,
         "playable": True,
         "briefing": (
             "Vuelas una aeronave de aviación general e ingresas al espacio aéreo Clase D de "
-            "Vega Field (entorno de entrenamiento ficticio). Estás 10 millas al este, 2500 pies. "
+            "Van Nuys (KVNY), en el área terminal de Los Ángeles. Estás 10 millas al este, 2500 pies. "
             "Primero obtén el ATIS, luego contacta a la Torre, integra el circuito por viento en cola "
-            "izquierdo a la pista 27 y aterriza."
+            "izquierdo a la pista 16L y aterriza. Cartas FAA reales — solo para entrenamiento."
         ),
-        "start": {"x": 0.92, "y": 0.30, "alt_ft": 2500, "hdg": 270, "spd_kt": 110, "label": "Inicio"},
-        # schematic route (x,y in 0..1 canvas space), animated client-side over est_minutes
-        "route": [
-            {"x": 0.92, "y": 0.30, "alt_ft": 2500, "hdg": 270, "spd_kt": 110, "label": "10 mi Este"},
-            {"x": 0.62, "y": 0.26, "alt_ft": 1600, "hdg": 270, "spd_kt": 100, "label": "Entrada circuito"},
-            {"x": 0.40, "y": 0.26, "alt_ft": 1000, "hdg": 270, "spd_kt": 95, "label": "Viento en cola"},
-            {"x": 0.24, "y": 0.40, "alt_ft": 900, "hdg": 180, "spd_kt": 90, "label": "Base"},
-            {"x": 0.24, "y": 0.62, "alt_ft": 600, "hdg": 90, "spd_kt": 80, "label": "Final 27"},
-            {"x": 0.50, "y": 0.62, "alt_ft": 600, "hdg": 90, "spd_kt": 70, "label": "Toma 27"},
-        ],
-        "traffic": [
-            {"id": "traffic1", "label": "Tráfico (Cessna)", "path": [
-                {"x": 0.10, "y": 0.60}, {"x": 0.30, "y": 0.58}, {"x": 0.55, "y": 0.56}, {"x": 0.80, "y": 0.54},
-            ]},
-        ],
+        "start": {"lat": 34.2150, "lon": -118.3000, "alt_ft": 2500, "hdg": 270, "spd_kt": 110, "label": "Inicio"},
+        "geo_route": VNY_ROUTE,
+        "geo_traffic": VNY_TRAFFIC,
+        "map_type": "faa_charts",
         "objectives": [
             {"id": "atis", "title": "Obtener ATIS", "detail": "Escucha el ATIS y anota la información vigente."},
             {"id": "initial_call", "title": "Llamada inicial a Torre", "detail": "Reporta posición, altitud, intención y la información ATIS."},
-            {"id": "pattern_entry", "title": "Lectura de entrada al circuito", "detail": "Lee de vuelta la instrucción de ingreso (viento en cola izquierdo pista 27)."},
+            {"id": "pattern_entry", "title": "Lectura de entrada al circuito", "detail": "Lee de vuelta la instrucción de ingreso (viento en cola izquierdo pista 16 izquierda)."},
             {"id": "midfield", "title": "Reporte en viento en cola", "detail": "Reporta a mitad de viento en cola izquierdo."},
-            {"id": "landing", "title": "Lectura de autorización de aterrizaje", "detail": "Lee de vuelta 'cleared to land runway two seven'."},
+            {"id": "landing", "title": "Lectura de autorización de aterrizaje", "detail": "Lee de vuelta 'cleared to land runway one six left'."},
         ],
-        "expected": {"facility": "Vega Tower", "frequency": "118.300"},
+        "expected": {"facility": "Van Nuys Tower", "frequency": "119.300"},
     },
     "vfr_departure_classd": {
         "id": "vfr_departure_classd", "name": "Salida / Rodaje VFR — Clase D",
         "objective": "Permiso de rodaje y salida VFR.", "operation": "Salida VFR",
-        "environment": "Diurno, VMC", "airport": VEGA, "difficulty": "Básico",
+        "environment": "Diurno, VMC", "airport": VNY, "difficulty": "Básico",
         "est_minutes": 6, "playable": False,
     },
     "flight_following": {
         "id": "flight_following", "name": "Flight Following (VFR)",
         "objective": "Solicitar y mantener seguimiento de tránsito.", "operation": "En ruta",
-        "environment": "Diurno, VMC", "airport": VEGA, "difficulty": "Intermedio",
+        "environment": "Diurno, VMC", "airport": VNY, "difficulty": "Intermedio",
         "est_minutes": 8, "playable": False,
     },
     "non_towered": {
         "id": "non_towered", "name": "Operación sin Torre (CTAF)",
         "objective": "Autoanuncios en aeropuerto no controlado.", "operation": "Circuito",
-        "environment": "Diurno, VMC", "airport": VEGA, "difficulty": "Básico",
+        "environment": "Diurno, VMC", "airport": VNY, "difficulty": "Básico",
         "est_minutes": 6, "playable": False,
     },
 }
@@ -386,8 +403,12 @@ async def scenario_detail(scenario_id: str):
         "frequencies": s["airport"]["frequencies"],
         "objectives": s["objectives"],
         "start": s["start"],
-        "route": s["route"],
-        "traffic": s["traffic"],
+        "map_type": s.get("map_type", "schematic"),
+        "geo_route": s.get("geo_route", []),
+        "geo_traffic": s.get("geo_traffic", []),
+        "charts": s["airport"].get("charts"),
+        "center": s["airport"].get("center"),
+        "runways": s["airport"].get("runways", []),
         "voice_enabled": voice_enabled(),
     }
 

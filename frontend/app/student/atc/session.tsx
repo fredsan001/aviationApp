@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
+import ChartMap from '../../../src/components/ChartMap';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD' };
 
@@ -18,6 +19,21 @@ function posAt(route: any[], t: number) {
   const a = route[i], b = route[i + 1] || route[i];
   return {
     x: a.x + (b.x - a.x) * local, y: a.y + (b.y - a.y) * local,
+    alt: Math.round((a.alt_ft ?? 0) + ((b.alt_ft ?? 0) - (a.alt_ft ?? 0)) * local),
+    hdg: a.hdg ?? 0,
+    spd: Math.round((a.spd_kt ?? 0) + ((b.spd_kt ?? 0) - (a.spd_kt ?? 0)) * local),
+  };
+}
+
+function geoAt(route: any[], t: number) {
+  const segs = Math.max(1, route.length - 1);
+  const f = Math.min(1, Math.max(0, t)) * segs;
+  const i = Math.min(Math.floor(f), segs - 1);
+  const local = f - i;
+  const a = route[i], b = route[i + 1] || route[i];
+  return {
+    lat: a.lat + (b.lat - a.lat) * local,
+    lon: a.lon + (b.lon - a.lon) * local,
     alt: Math.round((a.alt_ft ?? 0) + ((b.alt_ft ?? 0) - (a.alt_ft ?? 0)) * local),
     hdg: a.hdg ?? 0,
     spd: Math.round((a.spd_kt ?? 0) + ((b.spd_kt ?? 0) - (a.spd_kt ?? 0)) * local),
@@ -49,6 +65,8 @@ export default function Session() {
   const [textMode, setTextMode] = useState(true);
   const [finishing, setFinishing] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [timeScale, setTimeScale] = useState(1);
+  const [trail, setTrail] = useState<{ lat: number; lon: number }[]>([]);
   const [mapSize, setMapSize] = useState({ w: 300, h: 220 });
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -63,6 +81,7 @@ export default function Session() {
       setObjectives(s.objectives || []);
       setTranscript(s.transcript || []);
       setExpectedFreq(s.active_frequency); setExpectedFacility(s.active_facility);
+      setComActive(detail.frequencies?.ATIS || s.tuned_frequency || s.active_frequency);
       setComStandby(s.active_frequency);
       setXpdr(s.transponder || '1200');
       setTextMode(!!s.text_mode || isWeb);
@@ -74,13 +93,24 @@ export default function Session() {
 
   // Aircraft animation
   useEffect(() => {
-    if (!sc?.route) return;
+    const route = sc?.geo_route || sc?.route;
+    if (!route) return;
     const total = (sc.est_minutes || 7) * 60;
     const id = setInterval(() => {
-      setProgress((p) => Math.min(1, p + 1 / total));
+      setProgress((prev) => {
+        const next = Math.min(1, prev + timeScale / total);
+        if (sc?.geo_route) {
+          const g = geoAt(sc.geo_route, next);
+          setTrail((tr) => {
+            const nt = [...tr, { lat: g.lat, lon: g.lon }];
+            return nt.length > 40 ? nt.slice(nt.length - 40) : nt;
+          });
+        }
+        return next;
+      });
     }, 1000);
     return () => clearInterval(id);
-  }, [sc]);
+  }, [sc, timeScale]);
 
   const playAudio = useCallback((b64: string | null) => {
     if (!b64 || isWeb) return;
@@ -187,7 +217,15 @@ export default function Session() {
 
   if (loading || !sc) return <SafeAreaView style={styles.container}><ActivityIndicator color={C.atc} style={{ marginTop: 60 }} /></SafeAreaView>;
 
+  const isGeo = sc.map_type === 'faa_charts' && Array.isArray(sc.geo_route) && sc.geo_route.length > 0;
+  const g = isGeo ? geoAt(sc.geo_route, progress) : null;
   const p = posAt(sc.route || [{ x: 0.5, y: 0.5 }], progress);
+  const spd = g ? g.spd : p.spd;
+  const alt = g ? g.alt : p.alt;
+  const hdg = g ? g.hdg : p.hdg;
+  const trafficLL = isGeo && sc.geo_traffic?.[0]?.path
+    ? [geoAt(sc.geo_traffic[0].path.map((q: any) => ({ ...q, alt_ft: 0, hdg: 0, spd_kt: 0 })), (progress * 1.3) % 1)]
+    : [];
   const elapsed = Math.round(progress * (sc.est_minutes || 7) * 60);
   const mmss = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
   const freqOk = Math.abs(parseFloat(comActive) - parseFloat(expectedFreq)) < 0.0005;
@@ -205,37 +243,49 @@ export default function Session() {
 
       {/* HUD */}
       <View style={styles.hud}>
-        <Hud label="T" value={mmss} />
-        <Hud label="GS" value={`${p.spd} kt`} />
-        <Hud label="ALT" value={`${p.alt} ft`} />
-        <Hud label="HDG" value={`${String(p.hdg).padStart(3, '0')}°`} />
+        <TouchableOpacity style={styles.hudItem} onPress={() => setTimeScale((t) => (t === 1 ? 4 : t === 4 ? 16 : 1))}>
+          <Text style={styles.hudLabel}>T ·{timeScale}x</Text><Text style={styles.hudValue}>{mmss}</Text>
+        </TouchableOpacity>
+        <Hud label="GS" value={`${spd}`} />
+        <Hud label="ALT" value={`${alt}`} />
+        <Hud label="HDG" value={`${String(hdg).padStart(3, '0')}°`} />
+        <Hud label="FREQ" value={comActive} />
       </View>
 
       <View style={{ flex: 1 }}>
         {panel === 'map' && (
+          isGeo ? (
+            <View style={styles.mapWrap}>
+              <ChartMap
+                aircraft={{ lat: g!.lat, lon: g!.lon, hdg: g!.hdg }}
+                traffic={trafficLL}
+                runways={sc.runways || []}
+                trail={trail}
+                initialCenter={sc.center || { lat: g!.lat, lon: g!.lon }}
+                initialZoom={9}
+              />
+              {/* Flight strip */}
+              <View style={styles.flightStrip}>
+                <Text style={styles.stripAirport}>{sc.airport?.icao}</Text>
+                <View>
+                  <Text style={styles.stripOp}>{sc.operation}</Text>
+                  <Text style={styles.stripMeta}>ATIS {sc.atis_letter} · RWY {sc.airport?.runway}</Text>
+                </View>
+              </View>
+            </View>
+          ) : (
           <View style={styles.mapWrap} onLayout={(e) => setMapSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
             <View style={styles.trainingTag}><Text style={styles.trainingTagText}>ENTRENAMIENTO — {sc.airport?.icao}</Text></View>
-            {/* runway */}
             <View style={[styles.runway, { left: mapSize.w * 0.22, top: mapSize.h * 0.60, width: mapSize.w * 0.30 }]} />
             <Text style={[styles.rwLabel, { left: mapSize.w * 0.22, top: mapSize.h * 0.60 + 10 }]}>RWY {sc.airport?.runway}</Text>
-            {/* waypoints */}
             {(sc.route || []).map((w: any, i: number) => (
               <View key={i} style={[styles.wp, { left: mapSize.w * w.x - 3, top: mapSize.h * w.y - 3 }]} />
             ))}
-            {/* traffic */}
-            {(sc.traffic || []).map((tr: any) => {
-              const tp = posAt(tr.path.map((q: any) => ({ ...q, alt_ft: 0, spd_kt: 0, hdg: 0 })), (progress * 1.3) % 1);
-              return <View key={tr.id} style={[styles.traffic, { left: mapSize.w * tp.x - 6, top: mapSize.h * tp.y - 6 }]} />;
-            })}
-            {/* own aircraft */}
             <View style={[styles.ownAc, { left: mapSize.w * p.x - 10, top: mapSize.h * p.y - 10 }]}>
               <Ionicons name="navigate" size={20} color={C.pilot} style={{ transform: [{ rotate: `${(p.hdg || 0) - 45}deg` }] }} />
             </View>
-            <View style={styles.mapLegend}>
-              <View style={styles.legRow}><View style={[styles.dot, { backgroundColor: C.pilot }]} /><Text style={styles.legText}>Tú</Text></View>
-              <View style={styles.legRow}><View style={[styles.dot, { backgroundColor: C.red }]} /><Text style={styles.legText}>Tráfico</Text></View>
-            </View>
           </View>
+          )
         )}
 
         {panel === 'radio' && (
@@ -398,6 +448,10 @@ const styles = StyleSheet.create({
   hudLabel: { color: C.dim, fontSize: 10, fontWeight: '700' },
   hudValue: { color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 },
   mapWrap: { flex: 1, backgroundColor: '#070B10', margin: 10, borderRadius: 12, borderWidth: 1, borderColor: C.border, overflow: 'hidden' },
+  flightStrip: { position: 'absolute', bottom: 8, left: 8, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(10,14,20,0.85)', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderLeftWidth: 3, borderLeftColor: C.atc },
+  stripAirport: { color: C.pilot, fontSize: 18, fontWeight: '800' },
+  stripOp: { color: C.text, fontSize: 13, fontWeight: '700' },
+  stripMeta: { color: C.dim, fontSize: 11, marginTop: 1 },
   trainingTag: { position: 'absolute', top: 8, left: 8, backgroundColor: 'rgba(255,152,0,0.15)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 5, zIndex: 5 },
   trainingTagText: { color: C.instr, fontSize: 10, fontWeight: '700' },
   runway: { position: 'absolute', height: 10, backgroundColor: '#3A4656', borderRadius: 2, transform: [{ rotate: '0deg' }] },
