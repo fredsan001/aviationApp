@@ -3151,6 +3151,11 @@ async def submit_audio_eval(section_id: str, access_code: str, body: AudioEvalSu
 # Include the router in the main app
 app.include_router(api_router)
 
+# ATC Trainer (new simulator engine) — registered as its own router
+import atc_trainer
+atc_trainer.init(db, os.getenv("EMERGENT_LLM_KEY"), apply_radio_effect)
+app.include_router(atc_trainer.router)
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,

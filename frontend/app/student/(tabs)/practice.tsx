@@ -16,7 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioRecorder, RecordingPresets, AudioModule, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, router } from 'expo-router';
 import { useAppStore } from '../../../src/store/appStore';
 import { apiService } from '../../../src/utils/api';
 
@@ -675,21 +675,43 @@ export default function PracticeScreen() {
           </Text>
         </View>
 
-        {/* ATC Simulator Card */}
+        {/* NEW: ATC Trainer Card */}
+        <TouchableOpacity
+          style={[styles.modeCard, { borderWidth: 1, borderColor: '#2196F3' }]}
+          onPress={() => router.push('/student/atc')}
+          activeOpacity={0.8}
+        >
+          <View style={styles.modeIconContainer}>
+            <View style={[styles.modeIcon, { backgroundColor: '#2196F320' }]}>
+              <Ionicons name="airplane" size={40} color="#2196F3" />
+            </View>
+          </View>
+          <View style={styles.modeInfo}>
+            <Text style={styles.modeTitle}>Entrenador ATC</Text>
+            <Text style={styles.modeDescription}>
+              Escenarios reales con mapa, radio y transpondedor, voz del controlador e instructor, y evaluación final.
+            </Text>
+          </View>
+          <View style={styles.modeArrow}>
+            <Ionicons name="chevron-forward" size={24} color="#888" />
+          </View>
+        </TouchableOpacity>
+
+        {/* ATC Simulator Card (classic) */}
         <TouchableOpacity
           style={styles.modeCard}
           onPress={() => setMode('simulator')}
           activeOpacity={0.8}
         >
           <View style={styles.modeIconContainer}>
-            <View style={[styles.modeIcon, { backgroundColor: '#2196F320' }]}>
-              <Ionicons name="radio" size={40} color="#2196F3" />
+            <View style={[styles.modeIcon, { backgroundColor: '#607D8B20' }]}>
+              <Ionicons name="radio" size={40} color="#607D8B" />
             </View>
           </View>
           <View style={styles.modeInfo}>
-            <Text style={styles.modeTitle}>Simulador ATC</Text>
+            <Text style={styles.modeTitle}>Simulador ATC (Clásico)</Text>
             <Text style={styles.modeDescription}>
-              Practica comunicaciones de radio con un controlador ATC virtual impulsado por IA
+              Práctica libre de radio con un controlador ATC virtual impulsado por IA
             </Text>
           </View>
           <View style={styles.modeArrow}>

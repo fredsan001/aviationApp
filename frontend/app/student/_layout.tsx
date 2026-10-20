@@ -48,6 +48,11 @@ export default function StudentLayout() {
           headerShown: false,
         }} 
       />
+      <Stack.Screen name="atc/index" options={{ headerShown: false }} />
+      <Stack.Screen name="atc/briefing" options={{ headerShown: false }} />
+      <Stack.Screen name="atc/session" options={{ headerShown: false }} />
+      <Stack.Screen name="atc/debrief" options={{ headerShown: false }} />
+      <Stack.Screen name="atc/history" options={{ headerShown: false }} />
     </Stack>
   );
 }

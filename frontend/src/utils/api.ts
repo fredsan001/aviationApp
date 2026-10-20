@@ -376,6 +376,70 @@ export const apiService = {
     const response = await api.get(`/admin/failed-attempts${limit ? `?limit=${limit}` : ''}`);
     return response.data;
   },
+
+  // ATC Trainer (new simulator engine)
+  atcTrainerConfig: async () => {
+    const response = await api.get('/atc/trainer/config');
+    return response.data;
+  },
+  atcTrainerScenarios: async () => {
+    const response = await api.get('/atc/trainer/scenarios');
+    return response.data;
+  },
+  atcTrainerScenario: async (id: string) => {
+    const response = await api.get(`/atc/trainer/scenarios/${id}`);
+    return response.data;
+  },
+  atcTrainerCreateSession: async (data: {
+    access_code: string; scenario_id: string; callsign?: string; aircraft_type?: string;
+    mode?: string; text_mode?: boolean; radio_realism?: boolean;
+  }) => {
+    const response = await api.post('/atc/trainer/sessions', data);
+    return response.data;
+  },
+  atcTrainerGetSession: async (sid: string) => {
+    const response = await api.get(`/atc/trainer/sessions/${sid}`);
+    return response.data;
+  },
+  atcTrainerTune: async (sid: string, frequency: string) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/tune`, { frequency });
+    return response.data;
+  },
+  atcTrainerTransponder: async (sid: string, code?: string, ident?: boolean) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/transponder`, { code, ident });
+    return response.data;
+  },
+  atcTrainerAtis: async (sid: string) => {
+    const response = await api.get(`/atc/trainer/sessions/${sid}/atis`, { timeout: 90000 });
+    return response.data;
+  },
+  atcTrainerTransmit: async (sid: string, data: { message: string; frequency?: string; is_text?: boolean }) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/transmit`, data, { timeout: 90000 });
+    return response.data;
+  },
+  atcTrainerStt: async (audioUri: string) => {
+    const formData = new FormData();
+    const uriParts = audioUri.split('.');
+    const ext = uriParts.length > 1 ? uriParts[uriParts.length - 1].toLowerCase() : 'm4a';
+    const mimes: Record<string, string> = { m4a: 'audio/m4a', mp3: 'audio/mpeg', mp4: 'audio/mp4', wav: 'audio/wav', webm: 'audio/webm', caf: 'audio/x-caf' };
+    formData.append('audio', { uri: audioUri, type: mimes[ext] || 'audio/m4a', name: `rec.${ext}` } as any);
+    const response = await api.post('/atc/trainer/stt', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 90000,
+    });
+    return response.data;
+  },
+  atcTrainerFinish: async (sid: string) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/finish`, {}, { timeout: 120000 });
+    return response.data;
+  },
+  atcTrainerHistory: async (accessCode: string) => {
+    const response = await api.get(`/atc/trainer/history/${accessCode}`);
+    return response.data;
+  },
+  atcTrainerDebrief: async (attemptId: string) => {
+    const response = await api.get(`/atc/trainer/debrief/${attemptId}`);
+    return response.data;
+  },
 };
 
 export default api;
