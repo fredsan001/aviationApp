@@ -91,3 +91,13 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - ✅ Simulador ATC: voz por instalación (Ground=echo, Tower=onyx, App/Dep/Center=ash, ATIS=fable); sintonizador COM1 en cabina (±1 MHz / ±0.025); frecuencia incorrecta + transmitir = silencio de radio (no_response, sin costo LLM); handoffs "contact X on 123.45" parseados actualizan frecuencia esperada por sesión; toggle Show Transcript (oculta texto ATC); sin instrucción inicial — el piloto hace el primer contacto.
 - Testing agent iteración 13: backend 13/13 PASS + frontend 4/4 verificado. Cleanup completo.
 - Nota: refactor de server.py (3164 líneas) pendiente como tarea futura.
+
+## Offline Video Cache (Fase 1 MVP — Oct 2026)
+- Guardado automático de todos los videos de biblioteca + video de introducción en almacenamiento privado de la app (expo-file-system v19, API nueva File/Directory/Paths; carpeta `aeroenglish_videos` en Paths.document). Módulo: `/app/frontend/src/utils/videoCache.ts`.
+- Reproducción local-first: player usa `useVideoPlayer(null)` y hace `replaceAsync(localUri)` si hay copia; si no, stream como respaldo. Intro video en login también usa copia local si existe.
+- Sincronización al abrir la app y al volver del foreground (AppState 'active') desde `(tabs)/index.tsx`: borra videos ya no publicados/eliminados, descarga nuevos/cambiados de a uno (secuencial). Firma de cambio = `id|created_at|duration` (re-subidas crean id nuevo).
+- UI: banner discreto "Guardando videos x/y…" durante sync; badge "Guardado"/"Guardando" en tarjetas; en Perfil card "Videos Guardados" con espacio usado (MB/GB) + botón "Limpiar" (solo nativo; oculto en web).
+- Manifest persistido en AsyncStorage (`video_cache_manifest_v1`). Descarga a `.part` y `move` a `.mp4` al éxito (evita archivos parciales). Todo no-op en web (streaming normal).
+- NATIVO-ONLY: no se valida en web preview. Funciona en Expo Go (dispositivo real) y builds nativos. Requiere redeploy + nuevo build para producción/dispositivos.
+- Verificado en web: sin regresiones en login/lista/player streaming/perfil; sin errores JS del módulo de caché. Error "Error al cargar el video" en player web es limitación pre-existente del navegador headless (ruta web <video>, no afectada por este cambio).
+- Fase 2 (después): límite de caché configurable + limpieza automática LRU; priorizar sección actual del Path. Fase 3: precarga en background programada + reintentos.

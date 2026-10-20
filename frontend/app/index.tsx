@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useAppStore } from '../src/store/appStore';
 import { apiService } from '../src/utils/api';
+import { videoCache } from '../src/utils/videoCache';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Application from 'expo-application';
@@ -117,6 +118,7 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(false);
   const [autoLogging, setAutoLogging] = useState(true); // Show loading while checking saved code
   const [introVideo, setIntroVideo] = useState<any>(null);
+  const [introUri, setIntroUri] = useState<string | null>(null);
   const [showIntroModal, setShowIntroModal] = useState(false);
   const [introLandscape, setIntroLandscape] = useState(false);
 
@@ -226,6 +228,14 @@ export default function HomeScreen() {
       const result = await apiService.getIntroVideo();
       if (result.video) {
         setIntroVideo(result.video);
+        // Prefer a locally cached copy for instant/offline playback
+        const streamUri = `${process.env.EXPO_PUBLIC_BACKEND_URL}/api/videos/${result.video.id}/stream`;
+        try {
+          const local = await videoCache.getLocalUri(result.video.id);
+          setIntroUri(local || streamUri);
+        } catch {
+          setIntroUri(streamUri);
+        }
       }
     } catch (error) {
       console.error('Error loading intro video:', error);
@@ -493,7 +503,7 @@ export default function HomeScreen() {
             {introVideo && (
               <View style={[styles.introVideoContainer, introLandscape && { flex: 1 }]}>
                 <IntroVideoView
-                  uri={`${process.env.EXPO_PUBLIC_BACKEND_URL}/api/videos/${introVideo.id}/stream`}
+                  uri={introUri || `${process.env.EXPO_PUBLIC_BACKEND_URL}/api/videos/${introVideo.id}/stream`}
                   shouldPlay={showIntroModal}
                   isLandscape={introLandscape}
                   onToggleRotate={toggleIntroRotate}

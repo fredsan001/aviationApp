@@ -17,6 +17,7 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import { setAudioModeAsync } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
+import { videoCache } from '../../src/utils/videoCache';
 import { Video, Subtitle } from '../../src/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -130,12 +131,38 @@ export default function VideoPlayer() {
   const autoRepeatRef = useRef(autoRepeat);
   autoRepeatRef.current = autoRepeat;
 
-  // Native video player (expo-video)
-  const nativeVideoUrl = !isWeb && id ? apiService.getVideoStreamUrl(id) : null;
-  const videoPlayer = useVideoPlayer(nativeVideoUrl, (p) => {
+  // Native video player (expo-video) — created empty; source is loaded
+  // once we know whether a local cached copy exists (local-first playback).
+  const streamUrl = !isWeb && id ? apiService.getVideoStreamUrl(id) : null;
+  const videoPlayer = useVideoPlayer(null, (p) => {
     p.timeUpdateEventInterval = 0.25;
     p.staysActiveInBackground = true;
   });
+
+  // Resolve local cached copy first, fall back to streaming while it downloads
+  useEffect(() => {
+    if (isWeb || !id) return;
+    let cancelled = false;
+    (async () => {
+      let uri = streamUrl;
+      try {
+        const local = await videoCache.getLocalUri(id);
+        if (local) uri = local;
+      } catch {
+        // ignore, use stream
+      }
+      if (!cancelled && uri) {
+        try {
+          await videoPlayer.replaceAsync(uri);
+        } catch (e) {
+          console.error('Video load error:', e);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   // Setup audio mode for mobile - enable background playback
   useEffect(() => {
@@ -472,8 +499,8 @@ export default function VideoPlayer() {
                   onPress={() => {
                     setVideoError(null);
                     setVideoLoading(true);
-                    if (!isWeb && nativeVideoUrl) {
-                      videoPlayer.replaceAsync(nativeVideoUrl).catch((e: any) => {
+                    if (!isWeb && streamUrl) {
+                      videoPlayer.replaceAsync(streamUrl).catch((e: any) => {
                         console.error('Video reload error:', e);
                       });
                     }

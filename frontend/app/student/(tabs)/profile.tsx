@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useAppStore } from '../../../src/store/appStore';
 import { apiService } from '../../../src/utils/api';
+import { videoCache } from '../../../src/utils/videoCache';
 import * as SecureStore from 'expo-secure-store';
 
 export default function ProfileScreen() {
@@ -28,10 +29,49 @@ export default function ProfileScreen() {
   const [confirmCode, setConfirmCode] = useState('');
   const [changingCode, setChangingCode] = useState(false);
   const [changeCodeError, setChangeCodeError] = useState('');
+  const [cacheSize, setCacheSize] = useState(0);
+  const [clearingCache, setClearingCache] = useState(false);
 
   useEffect(() => {
     loadHelpContent();
+    refreshCacheSize();
+    // Refresh the displayed size whenever a background sync finishes
+    const unsubscribe = videoCache.subscribe((status) => {
+      if (!status.syncing) refreshCacheSize();
+    });
+    return unsubscribe;
   }, []);
+
+  const refreshCacheSize = async () => {
+    try {
+      const size = await videoCache.getCacheSize();
+      setCacheSize(size);
+    } catch {
+      // ignore
+    }
+  };
+
+  const performClearCache = async () => {
+    setClearingCache(true);
+    try {
+      await videoCache.clearAll();
+      await refreshCacheSize();
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
+  const handleClearCache = () => {
+    const message = 'Se eliminarán los videos guardados en este teléfono. Se volverán a guardar automáticamente la próxima vez que los abras con conexión.';
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) performClearCache();
+    } else {
+      Alert.alert('Limpiar Videos Guardados', message, [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Limpiar', style: 'destructive', onPress: performClearCache },
+      ]);
+    }
+  };
 
   const loadHelpContent = async () => {
     try {
@@ -280,6 +320,34 @@ export default function ProfileScreen() {
           </View>
         </View>
 
+        {/* Offline videos storage */}
+        {Platform.OS !== 'web' && (
+          <View style={styles.storageCard}>
+            <View style={styles.storageInfo}>
+              <View style={[styles.menuIconContainer, { backgroundColor: '#4CAF5020' }]}>
+                <Ionicons name="cloud-done" size={22} color="#4CAF50" />
+              </View>
+              <View style={styles.menuTextContainer}>
+                <Text style={styles.menuTitle}>Videos Guardados</Text>
+                <Text style={styles.menuSubtitle}>
+                  {videoCache.formatBytes(cacheSize)} en este teléfono
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              style={[styles.clearCacheBtn, (clearingCache || cacheSize <= 0) && { opacity: 0.5 }]}
+              onPress={handleClearCache}
+              disabled={clearingCache || cacheSize <= 0}
+            >
+              {clearingCache ? (
+                <ActivityIndicator size="small" color="#F44336" />
+              ) : (
+                <Text style={styles.clearCacheText}>Limpiar</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Menu Items */}
         <View style={styles.menuContainer}>
           {menuItems.map((item, index) => (
@@ -517,6 +585,34 @@ const styles = StyleSheet.create({
   },
   menuContainer: {
     paddingHorizontal: 16,
+  },
+  storageCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1E1E1E',
+    marginHorizontal: 16,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 8,
+  },
+  storageInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  clearCacheBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(244, 67, 54, 0.4)',
+    minWidth: 76,
+    alignItems: 'center',
+  },
+  clearCacheText: {
+    color: '#F44336',
+    fontSize: 14,
+    fontWeight: '600',
   },
   menuItem: {
     flexDirection: 'row',

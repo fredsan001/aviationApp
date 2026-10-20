@@ -9,12 +9,14 @@ import {
   RefreshControl,
   Image,
   Alert,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import { useAppStore } from '../../../src/store/appStore';
 import { apiService } from '../../../src/utils/api';
+import { videoCache, CacheStatus } from '../../../src/utils/videoCache';
 import { Video, Category } from '../../../src/types';
 
 interface VideoWithProgress extends Video {
@@ -37,8 +39,32 @@ export default function StudentVideos() {
   const [refreshing, setRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<'all' | 'path'>('all');
   const [pathSections, setPathSections] = useState<any[]>([]);
+  const [cacheStatus, setCacheStatus] = useState<CacheStatus>({
+    syncing: false,
+    downloadingId: null,
+    cachedIds: [],
+    done: 0,
+    total: 0,
+  });
   
   const { clientName, accessCode, membershipDaysLeft } = useAppStore();
+
+  // Offline video cache: subscribe to status, sync on mount and on app foreground
+  useEffect(() => {
+    const unsubscribe = videoCache.subscribe(setCacheStatus);
+    videoCache.syncWithServer();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        videoCache.syncWithServer();
+      }
+    });
+    return () => {
+      unsubscribe();
+      sub.remove();
+    };
+  }, []);
+
+  const cachedIdSet = new Set(cacheStatus.cachedIds);
 
   // Special categories (Row 1)
   const specialCategories = [
@@ -199,6 +225,8 @@ export default function StudentVideos() {
     const thumbnailUrl = apiService.getVideoThumbnailUrl(item.id);
     const isWatched = watchedVideoIds.has(item.id) || (item.watched_count && item.watched_count > 0);
     const isReady = item.ready_for_evaluation || progressMap.get(item.id)?.ready_for_evaluation;
+    const isSaved = cachedIdSet.has(item.id);
+    const isDownloading = cacheStatus.downloadingId === item.id;
     
     // "NUEVO" badge: published (or created) within the last 7 days AND not fully watched yet
     const newRefDate = item.published_at || item.created_at;
@@ -249,7 +277,16 @@ export default function StudentVideos() {
             </View>
           )}<View style={styles.durationBadge}>
             <Text style={styles.durationText}>{formatDuration(item.duration)}</Text>
-          </View>{isNew && viewMode !== 'path' && (
+          </View>{(isSaved || isDownloading) && (
+            <View style={styles.savedBadge}>
+              {isDownloading ? (
+                <ActivityIndicator size="small" color="#4CAF50" />
+              ) : (
+                <Ionicons name="cloud-done" size={13} color="#4CAF50" />
+              )}
+              <Text style={styles.savedBadgeText}>{isDownloading ? 'Guardando' : 'Guardado'}</Text>
+            </View>
+          )}{isNew && viewMode !== 'path' && (
             <View style={styles.newBadge}>
               <Ionicons name="sparkles" size={11} color="#fff" />
               <Text style={styles.newBadgeText}>NUEVO</Text>
@@ -324,6 +361,18 @@ export default function StudentVideos() {
           <Ionicons name="heart" size={24} color="#F44336" />
         </TouchableOpacity>
       </View>
+
+      {/* Discreet offline-sync indicator */}
+      {cacheStatus.syncing && (
+        <View style={styles.syncBar}>
+          <ActivityIndicator size="small" color="#4CAF50" />
+          <Text style={styles.syncBarText}>
+            {cacheStatus.total > 0
+              ? `Guardando videos ${cacheStatus.done}/${cacheStatus.total}…`
+              : 'Actualizando videos…'}
+          </Text>
+        </View>
+      )}
 
       {/* View Mode Selector */}
       <View style={styles.viewModeContainer}>
@@ -931,6 +980,40 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.5,
+  },
+  savedBadge: {
+    position: 'absolute',
+    bottom: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(0,0,0,0.8)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  savedBadgeText: {
+    color: '#4CAF50',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  syncBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: 'rgba(76, 175, 80, 0.12)',
+    borderRadius: 8,
+  },
+  syncBarText: {
+    color: '#4CAF50',
+    fontSize: 13,
+    fontWeight: '500',
   },
   expiryBanner: {
     flexDirection: 'row',
