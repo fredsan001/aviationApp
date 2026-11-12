@@ -388,6 +388,18 @@ frontend:
         agent: "main"
         comment: "Player with subtitles, A-B loop, speed control implemented. Needs testing with actual video"
 
+  - task: "Offline Video Cache - safe background caching (no mirror-delete)"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/src/utils/videoCache.ts"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Reworked offline video cache per approved plan. REMOVED the mirror-delete logic (previously syncWithServer deleted any local video not present in the server response, which wiped the cache on a slow/empty/flaky response and caused 'no disponible' + slowness). New behavior: (1) NEVER auto-delete; only manual clearAll removes files. (2) Background single-item download QUEUE (enqueue/processQueue) that never blocks navigation or playback; syncWithServer is now idempotent and only enqueues missing/changed videos. (3) Atomic downloads kept: download to .part, verify size, then replace final .mp4 (old copy stays until new one fully downloaded). (4) Added ensureCached(video) to save a directly-opened video in the background. Player (player.tsx): local-first playback with SILENT automatic fallback to streaming if the local copy fails to load (no 'no disponible' error shown while streaming is possible); only shows error when stream also fails (true offline + no cache). Also player triggers ensureCached for the opened video and app/index.tsx triggers ensureCached for the intro video. NOTE: cache is NATIVE-ONLY (no-ops on web). Web testing can only verify the app still loads, library renders instantly, videos open/play via web <video>, and no regression/error overlay. Profile cache UI is hidden on web."
+
 metadata:
   created_by: "main_agent"
   version: "1.0"
@@ -396,12 +408,14 @@ metadata:
 
 test_plan:
   current_focus:
-    - "All backend APIs tested and working including new Learning Path endpoints"
+    - "Offline Video Cache - safe background caching (no mirror-delete)"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
+  - agent: "main"
+    message: "FRONTEND-ONLY retest requested for the reworked offline video cache (bug: 'no disponible' with internet + slow loads, caused by mirror-delete wiping the cache on empty/flaky server responses). Changes in /app/frontend/src/utils/videoCache.ts (removed auto-delete; added background download queue; idempotent syncWithServer; added ensureCached), /app/frontend/app/student/player.tsx (local-first with SILENT fallback to streaming on local failure; no error overlay while streaming possible; ensureCached on open), /app/frontend/app/index.tsx (ensureCached intro). IMPORTANT: the cache itself is NATIVE-ONLY and no-ops on web, so on web please verify ONLY: (1) login with student code AEROREVIEW works; (2) the video library (student home) loads and renders video cards WITHOUT being blocked by any sync; (3) opening a video navigates to the player and the video plays via the web <video> element; (4) NO 'Error al cargar el video' / 'no disponible' overlay appears for a valid published video while online; (5) no JS crashes/red errors in console related to videoCache. Do NOT test backend (unchanged). Student code: AEROREVIEW (is_demo, not device-locked). Known web limitation from earlier: ranged MP4 playback can be flaky on headless web — if the web <video> itself cannot stream, note it but it is NOT a cache regression."
   - agent: "main"
     message: "NEW ATC TRAINER (Phase 1) added as a separate engine in /app/backend/atc_trainer.py (router prefix /api/atc/trainer), included in server.py after main router. Legacy /api/atc/* simulator untouched (classic). One playable scenario: VFR Arrival Class D (fictional Vega Field KVEG). ElevenLabs TTS+STT integrated with graceful text-mode fallback when ELEVENLABS_API_KEY empty (currently empty -> voice_enabled=false, text mode). LLM director (gpt-4.1 via Emergent key) returns structured JSON for ATC dialogue + Spanish instructor + objective statuses; debrief LLM returns 4 dimensions + findings + annotated transcript; honest rules: wrong frequency -> no_response (no LLM), empty/unintelligible not penalized, debrief 'unavailable' instead of fake score on LLM failure, delivery/metrics 'N/A' in text mode. Frontend: new stack under app/student/atc/ (index catalog, briefing, session with map+radio+transponder+objectives+log+instructor+PTT/text, debrief, history), entry added to Practica menu ('Entrenador ATC'); classic simulator kept as 'Simulador ATC (Clásico)'. Verified via curl end-to-end (ATIS, wrong-freq silence, initial call->pattern->midfield->landing->complete, finish/debrief score + N/A metrics, history) and via web screenshots (catalog, briefing, session map/HUD, radio panel swap/keypad/ATIS/transponder, transmit round-trip showing objectives update + ATC + instructor). Please test the NEW trainer backend endpoints and the frontend TEXT-MODE flow (voice/PTT is native-only and cannot run on web). Credentials: student code AEROREVIEW (not device-locked). Do NOT retest legacy /api/atc/*."
 

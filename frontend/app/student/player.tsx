@@ -131,6 +131,12 @@ export default function VideoPlayer() {
   const autoRepeatRef = useRef(autoRepeat);
   autoRepeatRef.current = autoRepeat;
 
+  // Track whether the current source is the local cached copy, so that if a
+  // local file fails we can silently fall back to streaming (never show a
+  // "no disponible" error while there is internet).
+  const usingLocalRef = useRef(false);
+  const triedStreamFallbackRef = useRef(false);
+
   // Native video player (expo-video) — created empty; source is loaded
   // once we know whether a local cached copy exists (local-first playback).
   const streamUrl = !isWeb && id ? apiService.getVideoStreamUrl(id) : null;
@@ -143,19 +149,31 @@ export default function VideoPlayer() {
   useEffect(() => {
     if (isWeb || !id) return;
     let cancelled = false;
+    triedStreamFallbackRef.current = false;
     (async () => {
       let uri = streamUrl;
+      let isLocal = false;
       try {
         const local = await videoCache.getLocalUri(id);
-        if (local) uri = local;
+        if (local) {
+          uri = local;
+          isLocal = true;
+        }
       } catch {
         // ignore, use stream
       }
       if (!cancelled && uri) {
+        usingLocalRef.current = isLocal;
         try {
           await videoPlayer.replaceAsync(uri);
         } catch (e) {
           console.error('Video load error:', e);
+          // If the local copy failed to load, fall back to the stream.
+          if (isLocal && streamUrl) {
+            usingLocalRef.current = false;
+            triedStreamFallbackRef.current = true;
+            videoPlayer.replaceAsync(streamUrl).catch(() => {});
+          }
         }
       }
     })();
@@ -163,6 +181,16 @@ export default function VideoPlayer() {
       cancelled = true;
     };
   }, [id]);
+
+  // Pause background cache downloads while watching so they never compete for
+  // bandwidth with the video being streamed; resume when leaving the player.
+  useEffect(() => {
+    if (isWeb) return;
+    videoCache.pauseQueue();
+    return () => {
+      videoCache.resumeQueue();
+    };
+  }, []);
 
   // Setup audio mode for mobile - enable background playback
   useEffect(() => {
@@ -222,6 +250,8 @@ export default function VideoPlayer() {
       setVideo(data);
       setDuration(data.duration || 0);
       setAutoPlayReady(true); // Enable autoplay
+      // Save this video in the background for instant/offline playback next time.
+      videoCache.ensureCached(data);
     } catch (error) {
       Alert.alert('Error', 'No se pudo cargar el video');
       router.back();
@@ -289,6 +319,15 @@ export default function VideoPlayer() {
           setDuration(videoPlayer.duration);
         }
       } else if (e.status === 'error') {
+        // Silent local→stream fallback: never show "no disponible" when a
+        // streaming source is still available (i.e. there is internet).
+        if (usingLocalRef.current && streamUrl && !triedStreamFallbackRef.current) {
+          triedStreamFallbackRef.current = true;
+          usingLocalRef.current = false;
+          setVideoLoading(true);
+          videoPlayer.replaceAsync(streamUrl).catch(() => {});
+          return;
+        }
         setVideoError('Error al cargar el video');
         setVideoLoading(false);
       }
@@ -499,7 +538,17 @@ export default function VideoPlayer() {
                   onPress={() => {
                     setVideoError(null);
                     setVideoLoading(true);
-                    if (!isWeb && streamUrl) {
+                    if (isWeb) {
+                      const el = webVideoRef.current;
+                      if (el) {
+                        try {
+                          el.load();
+                          el.play().catch(() => {});
+                        } catch {}
+                      }
+                    } else if (streamUrl) {
+                      triedStreamFallbackRef.current = true;
+                      usingLocalRef.current = false;
                       videoPlayer.replaceAsync(streamUrl).catch((e: any) => {
                         console.error('Video reload error:', e);
                       });

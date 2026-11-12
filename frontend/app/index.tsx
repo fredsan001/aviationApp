@@ -236,6 +236,8 @@ export default function HomeScreen() {
         } catch {
           setIntroUri(streamUri);
         }
+        // Save the intro in the background for next time (native only).
+        videoCache.ensureCached(result.video);
       }
     } catch (error) {
       console.error('Error loading intro video:', error);

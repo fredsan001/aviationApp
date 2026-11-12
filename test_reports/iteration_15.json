@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 15 - Frontend-only regression of the offline video cache fix (videoCache.ts no auto-delete + background queue + local-first with silent stream fallback). Expo web, 390x844. PASS: AEROREVIEW login -> /student; library renders 5+ video cards ~0.8s after login, not blocked by syncWithServer (no-op on web). Opened 4 videos (TWR La Guardia, TWR Miami exe, IFR clearance GND Houston, TWR comm) via card tap -> /student/player?id=...; each <video> reached readyState=4, /stream returned 206, no video.error; tapping app Play button advanced currentTime to ~3.4s (actually playing); 'Error al cargar el video' / 'no disponible' overlay NEVER appeared. In-app back arrow returns to library each time. Deep link to /student/player?id=<valid> loads and plays with no overlay. No console errors from videoCache (ensureCached/syncWithServer/processQueue). Profile tab renders; cache storage card is correctly hidden on web. Web streaming was NOT flaky in this run. Actual native caching/offline/local->stream fallback CANNOT be validated on web (code-reviewed only). Non-cache issues found: browser history Back from player triggers expo-router red box (web-only); invalid video id = infinite 'Cargando video...' spinner on web; web Retry button does not reload <video>. No deprecated Expo packages detected.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Player (web) via browser history back", "issue": "Using browser Back (history.back / page.go_back) from /student/player to /student throws red-box 'Cannot read properties of undefined (reading stale)' in expo-router StackRouter.getRehydratedState (NativeStackNavigator). In-app back arrow (router.back) works fine. Web-only, not related to videoCache.", "testID": "n/a", "priority": "LOW"},
+      {"component": "Player invalid id", "issue": "Opening /student/player?id=<nonexistent> on web stays forever on 'Cargando video...'. fetchVideo catch uses Alert.alert (no-op on RN-web) + router.back() which fails with 'GO_BACK was not handled' when there is no history; loading=false but video=null keeps the spinner. Reference: /app/frontend/app/student/player.tsx:245-249,458", "testID": "n/a", "priority": "LOW"},
+      {"component": "Player Retry button (web)", "issue": "On web, Reintentar only resets state (setVideoError(null), setVideoLoading(true)) but never calls webVideoRef.current.load(); the <video> is not reloaded so it would spin forever after an error. Reference: /app/frontend/app/student/player.tsx:528-536", "testID": "n/a", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Player", "issues": ["Back button (22px icon + 6px padding = 34px), favorite button (34px) and +/-5s controlBtn (36px) are below 44x44 touch target minimum"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Native perf (relates to user's 'loads slowly'): syncWithServer on library mount enqueues ALL videos for sequential background download; when the student then opens a video, ensureCached() appends it to the END of the queue and the background downloads compete for bandwidth with the streaming playback. Consider pausing/deferring the queue while the player is active (or moving the opened video to the front), and/or Wi-Fi-only downloads. (videoCache.ts:165-215, player.tsx:244, (tabs)/index.tsx:55)",
+    "Add testIDs to video cards in student library and to player controls (back, favorite, play/pause, +/-5s, speed buttons, retry) - none present now.",
+    "Fix web Retry: call webVideoRef.current?.load() in the Reintentar handler (player.tsx:528).",
+    "Invalid/unavailable video: replace Alert.alert+router.back with a visible error state and router.canGoBack() ? router.back() : router.replace('/student') (player.tsx:245-249).",
+    "Optional: handle expo-router red box on browser history back (web-only) - likely expo-router state rehydration issue; low priority since app is mobile-first.",
+    "Increase touch targets on player header buttons and +/-5s buttons to >=44px (padding 11)."
+  ],
+  "critical_code_review_comments": [
+    "videoCache.ts: no auto-delete path remains (only clearAll) - mirror-sync bug fixed as intended. syncWithServer swallows errors and an empty/failed list simply enqueues nothing - correct.",
+    "Atomic .part download + verify then swap is good; but clearAll() during an in-flight download does not cancel it: downloadToCache will later move the file into the deleted dir (throws, caught) or re-add the manifest entry after clear. Consider a generation counter / abort flag.",
+    "If a local file loads but fails (corrupt), player silently falls back to stream (good) but the bad local file + manifest entry are never invalidated, so every open tries local first again. Consider deleting that entry on fallback so it re-downloads.",
+    "signatureOf uses id|created_at|duration - replacing video content without changing duration/created_at won't trigger re-download. Consider updated_at/file size if backend exposes it.",
+    "Native fallback: after the stream also fails, the error overlay shows - acceptable (no internet). Retry on native correctly reloads streamUrl.",
+    "Player screen is 966 lines and student (tabs)/index.tsx 1210 lines - exceed 700-line guideline; consider splitting.",
+    "No deprecated packages (expo-av / expo-barcode-scanner / expo-background-fetch) found; expo-video + expo-audio + expo-file-system new API used."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% of requested flows passed on web (6/6); 3 minor unrelated web issues found"},
+  "seed_data_creation": "None. Only playback/progress of existing AEROREVIEW demo account (opening videos may update watch progress).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: access-code-input + student-login-button with AEROREVIEW. Video cards have no testIDs - tap by title text (e.g. 'TWR La Guardia'). Player web uses <video>; check document.querySelector('video').readyState/error. Play button is the 56x56 div; back arrow at approx (29,25). Avoid page.go_back() - it triggers expo-router red box; use in-app back. Headless autoplay is blocked (video stays paused until Play tapped) - expected. videoCache is a no-op on web; native caching needs device testing.",
+  "rca_of_issue": "Original bug (per E1): mirror sync deleted local videos absent from server response; flaky/empty list at startup wiped cache. Verified by code review that the delete path is removed and errors leave the cache untouched. Residual risk for 'slow loading' on native: background queue downloads compete with streaming bandwidth (see action item 1)."
+}
