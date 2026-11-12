@@ -102,11 +102,17 @@ async def upload_file_to_storage(local_path: str, filename: str, content_type: s
 
 @app.on_event("startup")
 async def startup_init_storage():
-    try:
-        await run_in_threadpool(init_storage)
-        logger.info("Object storage initialized")
-    except Exception as e:
-        logger.warning(f"Object storage init failed (will retry on demand): {e}")
+    # Warm up object storage WITHOUT blocking startup: the server must accept
+    # connections immediately so the health check passes (avoids restart loop).
+    # Storage also self-initializes on demand on first upload/playback.
+    async def _warm_storage():
+        try:
+            await run_in_threadpool(init_storage)
+            logger.info("Object storage initialized")
+        except Exception as e:
+            logger.warning(f"Object storage init failed (will retry on demand): {e}")
+
+    asyncio.create_task(_warm_storage())
 
 @app.get("/health")
 async def health_check():

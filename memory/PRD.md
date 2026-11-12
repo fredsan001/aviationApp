@@ -134,3 +134,8 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - /app/frontend/app/index.tsx: ensureCached del video introductorio desde el login.
 - Caché es NATIVE-ONLY (no-op en web). Verificado por testing_agent (iteración 15, 6/6 flujos web OK: login AEROREVIEW, biblioteca sin bloqueo, 4 videos reproducen, sin overlay de error). Comportamiento real de caché/offline requiere dispositivo real.
 - Fase 2 (futuro): borrado selectivo seguro de videos que el admin eliminó (solo con respuesta exitosa), límite de almacenamiento + limpieza LRU, priorizar sección actual del Path. Fase 3: reintentos/reanudación y precarga programada.
+
+## Fix de despliegue: health check "Connection refused" + reinicios en bucle (Jun 2026)
+- Causa: el handler `@app.on_event("startup")` en /app/backend/server.py hacía `await run_in_threadpool(init_storage)` (POST saliente a Emergent Object Storage, timeout 30s) ANTES de que el server aceptara conexiones → `/health` daba "Connection refused" → Kubernetes reiniciaba el contenedor en bucle.
+- Arreglo (1 línea de concepto): el warm-up del storage ahora corre en segundo plano con `asyncio.create_task(_warm_storage())`; el server queda listo al instante. El storage igual se auto-inicializa bajo demanda en la primera subida/reproducción, así que no cambia ninguna funcionalidad.
+- Verificado: `/health` y `/api/health` responden 200 en ~11ms al arrancar; logs muestran "Application startup complete" y luego "Object storage initialized" (background); endpoints (verify, videos, stream 206, progress, etc.) OK. deployment_agent: sin bloqueadores (health probes 200 OK en producción). No se tocó Docker ni variables protegidas.
