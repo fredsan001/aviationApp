@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { AudioModule } from 'expo-audio';
+import { AudioModule, useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
 import { useAppStore } from '../../../src/store/appStore';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', text: '#E8EEF5', dim: '#8A99AD', green: '#4CAF50', amber: '#FF9800' };
+
+type MicTest = 'idle' | 'recording' | 'playing' | 'ok' | 'denied' | 'blocked' | 'error';
+const MIC_TEST_MS = 3000;
 
 export default function Briefing() {
   const { scenarioId } = useLocalSearchParams<{ scenarioId: string }>();
@@ -21,8 +24,13 @@ export default function Briefing() {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [textMode, setTextMode] = useState(false);
   const [micGranted, setMicGranted] = useState(false);
+  const [micTest, setMicTest] = useState<MicTest>('idle');
   const [starting, setStarting] = useState(false);
   const isWeb = Platform.OS === 'web';
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const testPlayer = useRef<AudioPlayer | null>(null);
+
+  useEffect(() => () => { try { testPlayer.current?.remove(); } catch {} }, []);
 
   useEffect(() => {
     Promise.all([
@@ -36,14 +44,49 @@ export default function Briefing() {
     }).catch(() => {}).finally(() => setLoading(false));
   }, [scenarioId]);
 
-  const requestMic = async () => {
+  // Local-only mic test: record ~3 s, play it back. Nothing is uploaded or saved.
+  const runMicTest = async () => {
+    if (micTest === 'recording' || micTest === 'playing') return;
     try {
-      const res = await AudioModule.requestRecordingPermissionsAsync();
-      if (res.granted) { setMicGranted(true); setTextMode(false); }
-      else if (!res.canAskAgain) {
-        Alert.alert('Micrófono', 'El permiso está bloqueado. Actívalo en Ajustes o usa el modo texto.');
+      let perm = await AudioModule.getRecordingPermissionsAsync();
+      if (!perm.granted) {
+        if (!perm.canAskAgain) { setMicTest('blocked'); return; }
+        perm = await AudioModule.requestRecordingPermissionsAsync();
+        if (!perm.granted) { setMicTest(perm.canAskAgain ? 'denied' : 'blocked'); return; }
       }
-    } catch { /* web */ }
+      setMicGranted(true);
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setMicTest('recording');
+      await new Promise((r) => setTimeout(r, MIC_TEST_MS));
+      await recorder.stop();
+      const uri = recorder.uri;
+      if (!uri) { setMicTest('error'); return; }
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      try { testPlayer.current?.remove(); } catch {}
+      const p = createAudioPlayer({ uri });
+      testPlayer.current = p;
+      setMicTest('playing');
+      p.play();
+      const sub = p.addListener('playbackStatusUpdate', (st: any) => {
+        if (st?.didJustFinish) { sub.remove(); setMicTest('ok'); setTextMode(false); }
+      });
+      // Safety net if the finish event never fires
+      setTimeout(() => setMicTest((m) => (m === 'playing' ? 'ok' : m)), MIC_TEST_MS + 2500);
+    } catch {
+      setMicTest('error');
+    }
+  };
+
+  const micLabel: Record<MicTest, string> = {
+    idle: 'Probar micrófono (graba 3 s y lo reproduce)',
+    recording: 'Grabando… habla ahora',
+    playing: 'Reproduciendo tu grabación…',
+    ok: 'Micrófono listo · probar de nuevo',
+    denied: 'Permiso denegado · tocar para reintentar',
+    blocked: 'Micrófono bloqueado',
+    error: 'No se pudo probar · tocar para reintentar',
   };
 
   const start = async () => {
@@ -139,10 +182,25 @@ export default function Briefing() {
             </View>
           ) : (
             <>
-              <TouchableOpacity style={[styles.audioBtn, micGranted && styles.audioBtnOk]} onPress={requestMic}>
-                <Ionicons name={micGranted ? 'checkmark-circle' : 'mic-outline'} size={20} color={micGranted ? C.green : C.atc} />
-                <Text style={[styles.audioBtnText, micGranted && { color: C.green }]}>{micGranted ? 'Micrófono listo' : 'Probar micrófono'}</Text>
+              <Text style={styles.micHint}>Se usa el micrófono solo para hablar con el controlador. La prueba se queda en tu teléfono: no se sube ni se guarda.</Text>
+              <TouchableOpacity testID="atc-mic-test" style={[styles.audioBtn, micTest === 'ok' && styles.audioBtnOk, micTest === 'recording' && styles.audioBtnRec]}
+                onPress={runMicTest} disabled={micTest === 'recording' || micTest === 'playing'}>
+                {micTest === 'recording' || micTest === 'playing'
+                  ? <ActivityIndicator size="small" color={micTest === 'recording' ? '#F44336' : C.atc} />
+                  : <Ionicons name={micTest === 'ok' ? 'checkmark-circle' : micGranted ? 'mic' : 'mic-outline'} size={20} color={micTest === 'ok' ? C.green : C.atc} />}
+                <Text style={[styles.audioBtnText, micTest === 'ok' && { color: C.green }]}>{micLabel[micTest]}</Text>
               </TouchableOpacity>
+              {micTest === 'blocked' && (
+                <View style={styles.noticeBox}>
+                  <Ionicons name="lock-closed" size={18} color={C.amber} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.noticeText}>El permiso del micrófono está bloqueado. Actívalo en Ajustes o entrena en modo texto.</Text>
+                    <TouchableOpacity style={styles.settingsBtn} onPress={() => Linking.openSettings()}>
+                      <Text style={styles.settingsBtnText}>Abrir Ajustes</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
               <TouchableOpacity style={styles.textModeRow} onPress={() => setTextMode((v) => !v)}>
                 <Ionicons name={textMode ? 'checkbox' : 'square-outline'} size={20} color={textMode ? C.atc : C.dim} />
                 <Text style={styles.textModeText}>Usar modo texto (sin micrófono)</Text>
@@ -151,7 +209,7 @@ export default function Briefing() {
           )}
         </Section>
 
-        <TouchableOpacity style={styles.startBtn} onPress={start} disabled={starting}>
+        <TouchableOpacity testID="atc-start-btn" style={styles.startBtn} onPress={start} disabled={starting}>
           {starting ? <ActivityIndicator color="#fff" /> : (<><Ionicons name="play" size={20} color="#fff" /><Text style={styles.startBtnText}>Comenzar sesión</Text></>)}
         </TouchableOpacity>
       </ScrollView>
@@ -198,6 +256,10 @@ const styles = StyleSheet.create({
   noticeText: { color: C.amber, fontSize: 13, flex: 1, lineHeight: 18 },
   audioBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#1A2230', paddingVertical: 14, borderRadius: 10, borderWidth: 1, borderColor: C.border },
   audioBtnOk: { borderColor: C.green },
+  audioBtnRec: { borderColor: '#F44336' },
+  micHint: { color: C.dim, fontSize: 12, lineHeight: 17, marginBottom: 10 },
+  settingsBtn: { alignSelf: 'flex-start', marginTop: 8, backgroundColor: C.amber, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8 },
+  settingsBtnText: { color: '#000', fontWeight: '700', fontSize: 13 },
   audioBtnText: { color: C.atc, fontSize: 14, fontWeight: '600' },
   textModeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
   textModeText: { color: C.text, fontSize: 14 },

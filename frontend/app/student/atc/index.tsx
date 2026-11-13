@@ -40,6 +40,7 @@ export default function ATCCatalog() {
           {scenarios.map((s) => (
             <TouchableOpacity
               key={s.id}
+              testID={`atc-scenario-${s.id}`}
               style={[styles.card, !s.playable && styles.cardLocked]}
               activeOpacity={s.playable ? 0.8 : 1}
               disabled={!s.playable}

@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 17 - RETEST of iteration-16 minor fixes (ATC Trainer, KVNY, AEROREVIEW). BACKEND 26/26 PASS (new test_iteration17_atc_fixes_retest.py 12 + iteration16 regression 14). Fix 1 verified: every transmit's responder facility/frequency == pre-transmit session active_facility/active_frequency; state only changes on handoff (Ground 121.700 -> 'Contact Van Nuys Tower on one one niner point three' -> session Tower 119.300); transcript ATC entries tagged with correct facility; Tower takeoff -> session_complete. Fix 4: both chart PNGs 2559x3925 (kvny_ad 750,244 B, kvny_ils16r 1,064,674 B). Fix 11: Ground clearance included 'cross runway one six right' in all 3 runs (backend + UI). Also verified by pixel analysis of the airport diagram that geo_route crosses 16R and departs on 16L (aircraft x within ~10px of narrow 16L stripe). FRONTEND (web 390x844) PASS: catalog ground first; ground session opens on FAA airport diagram; Fix 2 arrival label 'Aproximación FAA ILS 16R · alineación aprox.' single line (240px, no overflow), ends x=284 vs + button x=327 -> no overlap; ground label 151px. Fix 3: SOLO ENTRENAMIENTO notice at top-left (y=151) under badge, flight strip at bottom (y~652) -> not covered. Fix 4: diagram sharp at z16/z17. Fix 6: zoom +/- and center 44x44. Fix 7: zoom in -> Radio -> Logs -> Mapa, close-chart box identical (zoom preserved). Fix 9: HUD clock 00:03->00:08 while aircraft held at ramp (position unchanged); PAUSA shown and clock frozen while paused; resumes. Fix 10: after taxi readback (objective done) aircraft released (GS 3), held at hold-short 16L, released after takeoff clearance/complete (GS 85, ALT 1600). Send via button and Enter both work; Radio shows 'Van Nuys Tower está en 119.300' after handoff; Terminar -> debrief 95/100. Arrival regression: TAC at z12, plate at z13, Tower responds 'enter left downwind 16L'. No deprecated Expo packages. Only minor design/polish items remain.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/atc/trainer/sessions/{id}/transmit (LLM)", "issue": "Ground handed off to Tower even when the readback was flagged incomplete ('readback incomplete, cross runway one six right. Contact Van Nuys Tower...') in the iteration16 regression run where the pilot omitted the crossing. Realism: controller should request correct readback before handoff. Prompt-level tweak (DIRECTOR flow)."},
+      {"endpoint": "tests/test_iteration16_atc_ground_departure.py", "issue": "Its taxi readback omits 'cross runway one six right' (now part of the flow); still passes only because the LLM hands off anyway. Update readback text."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "HUD GS while held", "issue": "When aircraft is held at hold-short point, HUD GS shows 8 kt (segment speed from geoAt) although aircraft is stationary; should show 0 while a route hold is active. Reference: session.tsx:124-131,254", "testID": "atc-hud-time", "priority": "LOW"},
+      {"component": "HUD clock", "issue": "Clock keeps ticking after session complete and resets to 00:00 on page reload / re-entering a session (elapsedSec not persisted). Reference: session.tsx:82-86", "testID": "atc-hud-time", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "ATC session map (ChartMap)", "issues": [
+        "'SOLO ENTRENAMIENTO' notice uses orange #FF9800 text on rgba(255,152,0,0.18) background; over the white airport diagram / tan approach plate it is very low contrast (barely legible on arrival plate). Use opaque dark background (e.g. C.panel) like the chart badge. Reference: ChartMap.tsx:201-202",
+        "Notice text is fontSize 9 and wraps to 2 lines ('charts' alone on line 2) at 390px width; consider shortening or 10-11px single line."
+      ]}
+    ],
+    "react_native_issues": [
+      {"component": "web style warnings", "issue": "Carry-over: shadow* and props.pointerEvents deprecation warnings on web (non-blocking)."}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration17_atc_fixes_retest.py", "/app/test_reports/pytest/pytest_iter17.xml"],
+  "action_items": [
+    "Give trainBadge an opaque dark background for contrast (ChartMap.tsx:201) and avoid 2-line wrap",
+    "Optional: show GS 0 while a route hold caps progress; stop HUD clock on session complete",
+    "Optional: tighten director prompt so Ground does not hand off on an incomplete readback; update iteration16 test readback to include 'cross runway one six right'"
+  ],
+  "critical_code_review_comments": [
+    "atc_trainer.py:664,690-706 - Fix 1 correct: facility = doc.active_facility; next state only from _detect_handoff",
+    "session.tsx:124-128 - hold release logic correct (done OR later objective non-pending OR doneRef complete)",
+    "session.tsx:307 - map kept mounted with display:none (zoom preserved)",
+    "session.tsx:82-86 - clock independent of route; interval adds timeScale per second (scaled clock)",
+    "Alert.alert web no-op (X button, completion prompt) - known/accepted web limitation"
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration17_atc_fixes_retest.py (new)"],
+  "success_rate": {"backend": "100% (26/26)", "frontend": "100% of requested fixes verified; 2 low-priority polish items + 1 contrast issue"},
+  "seed_data_creation": "None. pytest sessions/attempts deleted by id in fixture teardown; UI sessions 77616a24, 333591a1, d1f09653 and attempt dd986269 deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run backend tests with: set -a; . /app/backend/.env; export EXPO_BACKEND_URL=<EXPO_PUBLIC_BACKEND_URL from frontend/.env>. UI: access-code-input + student-login-button (AEROREVIEW) -> goto /student/atc -> atc-scenario-vfr_departure_classd -> atc-start-btn. Web COM starts on ATIS 118.450: use atc-nav-radio, atc-autotune-btn, atc-swap-btn before transmitting. atc-hud-time tap cycles 1x/4x/16x (useful to reach hold-short). Session URL can be reopened directly with sessionId param (progress/clock reset on reload). Chart georef can be checked by pixel analysis of /app/backend/atc_charts/kvny_ad.png with KVNY_AD_BOUNDS."
+}

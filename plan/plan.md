@@ -1,68 +1,62 @@
-# Arreglar el despliegue a producción: health check "Connection refused" y reinicios del backend
+# Mejoras al Simulador ATC (Entrenador ATC)
 
-El backend tarda en aceptar peticiones al arrancar porque inicializa el almacén de
-archivos con una llamada de red antes de quedar listo; eso hace fallar el health check
-y reinicia el contenedor en bucle. Se corrige con un cambio de código mínimo.
+Se mejora el simulador de comunicaciones del Entrenador ATC con un primer escenario en tierra, cartas oficiales de la FAA que aparecen al acercar el mapa, y varios arreglos de usabilidad.
+Todo ocurre dentro del Entrenador ATC actual; el simulador clásico no se toca.
 
 ## Para quién es
-Para el titular de AeroEnglish que está publicando la app a producción (backend en
-Kubernetes) y cuyo despliegue falla con errores de health check.
+Estudiantes de inglés aeronáutico que practican fraseología y comunicaciones con torre/tierra en la app AeroEnglish, usando el aeropuerto de entrenamiento Van Nuys (KVNY).
 
-## Causa raíz (qué está pasando)
-- En el arranque, el backend ejecuta un paso que inicializa el almacenamiento de videos
-  (Emergent Object Storage) haciendo una **llamada HTTP de salida** con espera de hasta
-  30 segundos.
-- Ese paso corre **antes** de que el servidor empiece a responder. Mientras tanto, el
-  verificador de salud (`GET /health`) recibe "Connection refused" (puerto 8001 todavía
-  no acepta conexiones).
-- Como la comprobación de salud falla en esa ventana, Kubernetes **reinicia** el
-  contenedor y el ciclo se repite (se ve en los logs: proceso [23] → [24], y los
-  "connect() failed (111: Connection refused)" seguidos de reinicios).
-- El resto está bien: las variables de entorno de base de datos están presentes (el
-  backend llega a responder 200), la conexión a MongoDB Atlas funciona por cadena de
-  conexión, CORS y `/health` existen. No hay URLs ni puertos "hardcodeados"
-  problemáticos y no se requieren cambios de Docker.
+## Funciones y experiencia (todo esto se construye ahora)
 
-## El arreglo (un solo cambio de código, backend)
-- Hacer que la inicialización del almacén de archivos **no bloquee el arranque**: en
-  lugar de esperar la llamada de red durante el startup, se lanza en segundo plano.
-- Resultado: el servidor queda **listo al instante**, responde `/health` de inmediato,
-  el health check pasa y ya no hay reinicios en bucle.
-- El almacenamiento sigue funcionando igual: ya se auto-inicializa bajo demanda la
-  primera vez que se sube o se reproduce un video, así que mover el "calentamiento" a
-  segundo plano no cambia ninguna funcionalidad ni la experiencia del usuario.
-- No se modifica nada más: ni subida/descarga de videos, ni base de datos, ni rutas, ni
-  la app móvil.
+1. **Primer escenario en tierra — rodaje y despegue (sencillo)**
+   - Nuevo escenario que queda como el **#1** del catálogo: el alumno arranca en la rampa, pide **permiso de rodaje a Tierra**, rueda a la pista, cambia a **Torre** y recibe la **autorización de despegue**.
+   - El escenario de **llegada VFR** actual pasa a ser el **#2** (se mantiene jugable).
 
-## Qué NO cambia
-- No cambia ninguna funcionalidad visible de la app (videos, entrenador ATC, voz,
-  caché offline, evaluaciones, etc.).
-- No se tocan archivos de Docker ni variables de entorno protegidas.
-- No cambia dónde se guardan los videos (siguen en Emergent Object Storage, con copia
-  local temporal y metadatos en MongoDB).
+2. **Mapa enfocado desde el inicio**
+   - El mapa abre ya **acercado y centrado** en el aeropuerto/avión, nítido. Se elimina la vista inicial lejana y borrosa.
 
-## Cómo se verifica
-- Tras el cambio, se comprueba (con el agente de pruebas) que el backend arranca, que
-  `/health` responde de inmediato y que los endpoints principales siguen funcionando.
-- Luego se puede reintentar el despliegue a producción desde el panel de Emergent.
+3. **Carta oficial FAA al acercar**
+   - Al acercar lo suficiente, el mapa cambia automáticamente a la **carta oficial de la FAA**:
+     - **Diagrama de aeropuerto** cuando el ejercicio es en tierra.
+     - **Carta de aproximación** cuando el ejercicio es de aproximación/llegada.
+   - El avión se dibuja sobre la carta. La alineación es **aproximada** (la FAA no publica las coordenadas exactas de las esquinas de estas cartas), pero la carta se ve igual a la oficial.
+   - Al alejar, el mapa vuelve a la vista seccional/terminal.
 
-## Fases
-- **Fase 1 (ahora):** aplicar el cambio de código que hace no-bloqueante la
-  inicialización del almacén en el arranque y verificar que el backend queda listo al
-  instante. Reintentar el despliegue.
-- **Fase 2 (si el despliegue aún fallara tras el cambio):** revisar otros posibles
-  bloqueos de arranque (por ejemplo, tiempos de espera de la base de datos Atlas en la
-  red de producción) y ajustar en consecuencia.
-- **Fase 3 (opcional, más adelante):** generar los builds de iOS y Android y publicar
-  en las tiendas. Fuera del alcance de hoy.
+4. **Avión apuntando a su rumbo real**
+   - El ícono del avión apunta en la **dirección (rumbo) real** del vuelo, no siempre hacia arriba.
 
-## Supuestos (decisiones tomadas sin preguntar)
-- El objetivo es **solo desbloquear el despliegue** con cambios de código, sin tocar
-  Docker ni funcionalidades.
-- La causa principal es la inicialización bloqueante del almacén en el arranque; las
-  variables de base de datos ya están configuradas correctamente en producción (el
-  backend llega a responder 200 en los logs).
-- El "calentamiento" del almacén puede pasar a segundo plano sin afectar al usuario,
-  porque ya existe inicialización bajo demanda.
-- Si tras aplicar el arreglo el despliegue sigue fallando, se pasa a la Fase 2 para
-  descartar otras causas de arranque.
+5. **Botón de pausa en modo guiado**
+   - En modo guiado se agrega un botón de **Pausa/Reanudar** para congelar el simulador unos segundos y poder leer o pensar la transmisión.
+
+6. **"Probar micrófono" que sí prueba**
+   - En el briefing, el botón graba **2–3 segundos** y te los **reproduce**, confirmando que el micrófono funciona antes de empezar. Nada se sube ni se guarda.
+
+7. **Arreglo del teclado (micrófono → escribir)**
+   - Al cambiar de hablar por micrófono a **escribir con el teclado**, el teclado se podrá **cerrar normalmente** (tocando fuera del campo o con un control de cerrar), y el campo de texto no queda tapado ni atascado.
+
+## Flujo del usuario
+1. Entra al Entrenador ATC y ve el catálogo: **#1 rodaje y despegue (tierra)**, **#2 llegada VFR**.
+2. Abre el briefing, elige aeronave/callsign/modo y, si quiere, **prueba el micrófono**.
+3. Comienza la sesión: el mapa abre **enfocado**; al acercar aparece la **carta oficial** correspondiente.
+4. Se comunica con **Tierra** y luego **Torre** (por voz o texto), siguiendo los objetivos; puede **pausar** en modo guiado.
+5. Termina y ve su **debrief/evaluación** como hoy.
+
+## Sensación de UI/UX
+- Se mantiene el estilo oscuro tipo cabina/radar actual, en español, con fraseología ATC en inglés.
+- Controles grandes y claros (pausa, zoom, centrar, micrófono). La carta oficial se lee nítida y con la nota de "solo para entrenamiento".
+- La voz sigue como está (con respaldo en texto si la voz no está disponible).
+
+## Fases de implementación
+- **Fase 1 (ahora, MVP):** los 6 puntos de arriba — escenario de tierra como #1, mapa enfocado, carta oficial FAA al acercar (diagrama de aeropuerto / aproximación), avión con rumbo real, botón de pausa en guiado, prueba real de micrófono, y el **arreglo del teclado** al pasar de micrófono a escribir.
+- **Fase 2 (después):** activar más escenarios (seguimiento de tránsito, sin torre, circuito), carta de aproximación dedicada con su procedimiento, y guía del instructor más rica.
+- **Fase 3 (después):** más aeropuertos, actualización automática del ciclo de cartas, alineación exacta de la carta si la FAA publica las coordenadas, y ajustes finos de voz.
+
+## Supuestos
+- **KVNY (Van Nuys)** sigue siendo el aeropuerto de entrenamiento para los escenarios actuales.
+- El escenario de **llegada VFR** se conserva como #2 (no se elimina).
+- Las cartas oficiales que se incluyen ahora son el **diagrama de aeropuerto de KVNY** y **una carta de aproximación de KVNY**, tomadas de los productos públicos de la FAA; la alineación sobre el mapa es aproximada.
+- El mapa **cambia solo** a la carta oficial al acercar lo suficiente, y vuelve a la vista seccional/terminal al alejar.
+- La **pausa** se muestra en modo guiado (y también funciona en evaluación, sin afectar la evaluación).
+- La **prueba de micrófono** graba localmente ~3 s y reproduce; no se sube ni almacena audio.
+- La interfaz permanece en **español**; la voz usa el servicio actual (ElevenLabs) con respaldo en texto.
+- Estos cambios se verán en el teléfono **después de volver a desplegar y generar un nuevo build**; el micrófono, la voz y la carta sobre el mapa se validan completamente en un dispositivo real.

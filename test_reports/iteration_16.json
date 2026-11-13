@@ -1,0 +1,61 @@
+{
+  "summary": "Iteration 16 - ATC Trainer improvements (ground departure scenario, FAA close charts, pause, heading rotation, keyboard/text input). BACKEND 15/15 PASS (test_iteration16_atc_ground_departure.py): catalog order (vfr_departure_classd first, arrival second, 2 non-playable), ground detail (initial_zoom 15, close_chart kvny_ad min_zoom 14, 7-pt geo_route, 2 route_holds), arrival detail (kvny_ils16r, min_zoom 13, approx, initial_zoom 12), both chart PNGs 200 image/png, unknown/traversal -> 404, full ground flow: session starts on Van Nuys Ground 121.700 -> ATIS -> taxi request -> readback -> ATC 'Contact Van Nuys Tower on one one niner point three' -> session active 119.300/Van Nuys Tower -> transmit on 121.700 returns no_response with hint -> Tower takeoff clearance -> readback -> session_complete true -> finish debrief (score) + GET debrief OK; arrival regression initial call gets Tower response. FRONTEND (web 390x844) PASS: AEROREVIEW login -> Practica -> Entrenador ATC shows 'Rodaje y Despegue — Clase D' first, 'Llegada VFR' second; briefing shows web text-mode notice instead of mic test (expected); session opens with FAA Airport Diagram (atc-close-chart) + aircraft on ramp, badge 'Diagrama de aeropuerto FAA'; zoom out 2x -> chart gone, badge 'Terminal (TAC)', further -> 'Seccional'; zoom in restores chart. Pause toggles 'Reanudar' + HUD 'PAUSA', aircraft position frozen while paused, resumes. Text send via button and via Enter both work, messages + ATC/instructor replies shown in Logs; wrong-freq hint works; Ground->Tower handoff reflected in Radio panel ('Van Nuys Tower está en 119.300'); full flow completed in UI all 5 objectives done, Terminar -> debrief 95/100. Aircraft icon rotates with heading (270 -> 180deg rotation, 092 -> 2deg). Arrival opens at TAC; '+' -> approach plate with '· alineación aprox.' label. No deprecated Expo packages detected (expo-audio used). Issues are minor/design only (see below).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/atc/trainer/sessions/{id}/transmit", "issue": "When no handoff is detected, active_facility is overwritten with the LLM-returned 'facility' string (atc_trainer.py:663,690) while active_frequency is unchanged. If the LLM answers as 'Van Nuys Tower' while still on Ground 121.700 the session state becomes inconsistent. Only change active_facility on a detected handoff."},
+      {"endpoint": "GROUND_FLOW / VNY_GROUND_ROUTE", "issue": "Realism: route from the west-side ramp to runway 16L physically crosses runway 16R, but the flow/taxi clearance never includes 'cross runway one six right'. Either add crossing instruction to the flow/objective or start from an east-side ramp."},
+      {"endpoint": "tests/test_iteration14_atc_trainer.py", "issue": "Stale regression file: 9/18 fail on outdated expectations (schematic 'route', 118.300 tower, only 1 playable, no voice key). Not a product regression; update or retire it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Session close (X) button / completion prompt", "issue": "confirmExit and promptFinishReady use Alert.alert which is a no-op on react-native-web: tapping X does nothing on web and the 'Vuelo completado' prompt never appears on web. Native is fine. Reference: frontend/app/student/atc/session.tsx:140,226", "testID": "n/a", "priority": "LOW"},
+      {"component": "HUD clock", "issue": "HUD time is derived from route progress, so it stays at 00:00 while the aircraft is held at the ramp (route_holds) until taxi readback; the clock does not tick during holds. Reference: session.tsx:245", "testID": "atc-hud-time", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Route holds", "issue": "Aircraft release depends on LLM marking objective 'taxi_readback'/'takeoff' as done. If LLM returns needs_correction even though Ground handed off to Tower, aircraft stays at the ramp. Consider also releasing hold on handoff / session_complete. Reference: session.tsx:113", "affected_testIDs": ["atc-own-aircraft"]}
+    ],
+    "design_issues": [
+      {"screen": "ATC session map (ChartMap)", "issues": [
+        "Chart label badge for arrival ('Carta de aproximación FAA (ILS 16R) · alineación aprox.') is too long and runs under the zoom-in (+) button; add maxWidth/numberOfLines or shorten.",
+        "Flight strip (KVNY · Rodaje / Salida VFR) overlays the 'SOLO ENTRENAMIENTO — no para navegación real' disclaimer badge at the bottom; disclaimer is mostly hidden.",
+        "Chart PNGs are only 853x1307 px; approach plate at zoom 13 is stretched to ~2450px wide and airport diagram at z16-17 to 1270-2540px -> visibly blurry/pixelated. Provide higher-res renders (>=2500px wide).",
+        "Arrival at zoom 13: aircraft (10 mi east) sits on the plate's margin/date strip area, not on useful chart content; consider showing plate only when aircraft inside bounds or a tighter default.",
+        "Zoom +/- buttons are 40x40 (<44pt min touch target). Reference: ChartMap.tsx:204",
+        "ChartMap unmounts when switching to Radio/Logs, so zoom/pan resets to initial_zoom on return to Mapa (minor)."
+      ]}
+    ],
+    "react_native_issues": [
+      {"component": "web style warnings", "issue": "Console warnings: '\"shadow*\" style props are deprecated. Use boxShadow' and 'props.pointerEvents is deprecated. Use style.pointerEvents' (web only, non-blocking)."}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration16_atc_ground_departure.py", "/app/test_reports/pytest/pytest_iter16.xml"],
+  "action_items": [
+    "Only update active_facility on detected handoff (atc_trainer.py transmit) to keep facility/frequency consistent",
+    "Constrain chart label badge width so it does not run under the + zoom button",
+    "Move training disclaimer badge so the flight strip doesn't cover it",
+    "Ship higher-resolution FAA chart PNGs (current 853x1307 is blurry when zoomed)",
+    "Optional: web fallback for Alert.alert (window.confirm) for X/exit and completion prompt",
+    "Optional: release route hold on handoff/session_complete; consider adding 'cross runway 16R' to ground flow; make HUD clock tick independently of progress",
+    "Update/retire stale tests/test_iteration14_atc_trainer.py"
+  ],
+  "critical_code_review_comments": [
+    "atc_trainer.py:663/690 - facility from LLM persisted as active_facility without handoff (state drift risk)",
+    "atc_trainer.py get_chart sanitizes name with regex -> path traversal safe (verified 404)",
+    "session.tsx:113 route hold relies on LLM objective statuses",
+    "ChartMap pan handler reads e.nativeEvent.touches[0]; no web errors seen in testing but mouse-drag on web was not exercised"
+  ],
+  "updated_files": [
+    "/app/frontend/src/components/ChartMap.tsx (testIDs: atc-zoom-in, atc-zoom-out, atc-chart-label, atc-center-btn)",
+    "/app/frontend/app/student/atc/session.tsx (testIDs: atc-send-btn, atc-hud-time, atc-swap-btn, atc-autotune-btn, atc-atis-btn, atc-nav-mapa/radio/logs)",
+    "/app/frontend/app/student/atc/index.tsx (testID atc-scenario-{id})",
+    "/app/frontend/app/student/atc/briefing.tsx (testID atc-start-btn)",
+    "/app/backend/tests/test_iteration16_atc_ground_departure.py (new)"
+  ],
+  "success_rate": {"backend": "100% (15/15 new tests)", "frontend": "100% of requested flows pass; minor design issues"},
+  "seed_data_creation": "None. Test sessions/attempts created under AEROREVIEW were deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: access-code-input + student-login-button (AEROREVIEW), then goto /student/atc. Cards: atc-scenario-vfr_departure_classd / atc-scenario-vfr_arrival_classd; atc-start-btn in briefing. Session: atc-own-aircraft, atc-close-chart, atc-chart-label, atc-zoom-in/out, atc-pause-btn, atc-hud-time (tap cycles 1x/4x/16x), atc-msg-input + atc-send-btn (Enter also sends), nav atc-nav-mapa/radio/logs, radio atc-autotune-btn + atc-swap-btn + atc-atis-btn. Web COM active starts at ATIS 118.450 -> must autotune+swap before calling Ground. Backend tests need EXPO_BACKEND_URL exported (frontend/.env uses EXPO_PUBLIC_BACKEND_URL) plus MONGO_URL/DB_NAME from backend/.env. Alert.alert is no-op on web (X button does nothing)."
+}

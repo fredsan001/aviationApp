@@ -386,6 +386,7 @@ export const apiService = {
     const response = await api.get('/atc/trainer/scenarios');
     return response.data;
   },
+  atcTrainerChartUrl: (name: string) => `${API_URL}/api/atc/trainer/chart/${encodeURIComponent(name)}`,
   atcTrainerScenario: async (id: string) => {
     const response = await api.get(`/atc/trainer/scenarios/${id}`);
     return response.data;

@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 const C = { atc: '#2196F3', pilot: '#00BCD4', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', panel: 'rgba(10,14,20,0.82)' };
 const TILE = 256;
 const ARCGIS = 'https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services';
-const MINZ = 8, MAXZ = 15;
+const MINZ = 8, MAXZ = 17, TILE_MAXZ = 15;
 
 const lon2x = (lon: number, z: number) => (lon + 180) / 360 * Math.pow(2, z);
 const lat2y = (lat: number, z: number) => {
@@ -19,6 +19,13 @@ const y2lat = (ypx: number, z: number) => {
 };
 
 interface LL { lat: number; lon: number }
+export interface CloseChart {
+  uri: string;
+  label: string;
+  minZoom: number;
+  approx?: boolean;
+  bounds: { north: number; south: number; west: number; east: number };
+}
 interface Props {
   aircraft: { lat: number; lon: number; hdg: number };
   traffic?: LL[];
@@ -26,22 +33,29 @@ interface Props {
   trail?: LL[];
   initialCenter: LL;
   initialZoom?: number;
+  closeChart?: CloseChart | null;
 }
 
-export default function ChartMap({ aircraft, traffic = [], runways = [], trail = [], initialCenter, initialZoom = 9 }: Props) {
+export default function ChartMap({ aircraft, traffic = [], runways = [], trail = [], initialCenter, initialZoom = 12, closeChart }: Props) {
   const [size, setSize] = useState({ w: 320, h: 420 });
   const [view, setView] = useState<LL>(initialCenter);
   const [zoom, setZoom] = useState(initialZoom);
   const [follow, setFollow] = useState(true);
   const last = useRef<{ x: number; y: number; dist: number | null }>({ x: 0, y: 0, dist: null });
+  // Latest values for the (once-created) pan responder
+  const live = useRef({ zoom, follow, aircraft });
+  live.current = { zoom, follow, aircraft };
 
   // Follow aircraft
   const viewLat = follow ? aircraft.lat : view.lat;
   const viewLon = follow ? aircraft.lon : view.lon;
 
-  const tileZ = Math.max(MINZ, Math.min(MAXZ, Math.round(zoom)));
+  const tileZ = Math.max(MINZ, Math.min(TILE_MAXZ, Math.round(zoom)));
   const service = tileZ <= 9 ? 'VFR_Sectional' : 'VFR_Terminal';
-  const label = tileZ <= 9 ? 'Seccional' : tileZ <= 12 ? 'Terminal (TAC)' : 'Diagrama';
+  const showChart = !!closeChart && zoom >= closeChart.minZoom - 0.25;
+  const label = showChart
+    ? `${closeChart!.label}${closeChart!.approx ? ' · alineación aprox.' : ''}`
+    : tileZ <= 9 ? 'Seccional' : 'Terminal (TAC)';
   const s = Math.pow(2, zoom - tileZ);
 
   const cx = lon2x(viewLon, tileZ) * TILE;
@@ -71,12 +85,15 @@ export default function ChartMap({ aircraft, traffic = [], runways = [], trail =
           const ddx = t[0].pageX - last.current.x;
           const ddy = t[0].pageY - last.current.y;
           last.current = { x: t[0].pageX, y: t[0].pageY, dist: null };
+          if (Math.abs(ddx) + Math.abs(ddy) < 1) return;
+          const { zoom: zz, follow: fol, aircraft: acr } = live.current;
+          live.current.follow = false;
           setFollow(false);
           setView((v) => {
-            const z = Math.max(MINZ, Math.min(MAXZ, Math.round(zoom)));
-            const sc = Math.pow(2, zoom - z);
-            const ccx = lon2x(follow ? aircraft.lon : v.lon, z) * TILE - ddx / sc;
-            const ccy = lat2y(follow ? aircraft.lat : v.lat, z) * TILE - ddy / sc;
+            const z = Math.max(MINZ, Math.min(TILE_MAXZ, Math.round(zz)));
+            const sc = Math.pow(2, zz - z);
+            const ccx = lon2x(fol ? acr.lon : v.lon, z) * TILE - ddx / sc;
+            const ccy = lat2y(fol ? acr.lat : v.lat, z) * TILE - ddy / sc;
             return { lat: y2lat(ccy, z), lon: x2lon(ccx, z) };
           });
         }
@@ -107,6 +124,11 @@ export default function ChartMap({ aircraft, traffic = [], runways = [], trail =
   }, [tileZ, service, s, cx, cy, size.w, size.h]);
 
   const ac = geoToScreen(aircraft.lat, aircraft.lon);
+  const chartRect = showChart ? (() => {
+    const nw = geoToScreen(closeChart!.bounds.north, closeChart!.bounds.west);
+    const se = geoToScreen(closeChart!.bounds.south, closeChart!.bounds.east);
+    return { left: nw.x, top: nw.y, width: se.x - nw.x, height: se.y - nw.y };
+  })() : null;
 
   return (
     <View style={styles.wrap} onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })} {...pan.panHandlers}>
@@ -115,8 +137,14 @@ export default function ChartMap({ aircraft, traffic = [], runways = [], trail =
         <Image key={t.key} source={{ uri: t.uri }} style={{ position: 'absolute', left: t.left, top: t.top, width: t.sz, height: t.sz }} />
       ))}
 
-      {/* Runway diagram overlay (close zoom) */}
-      {tileZ >= 13 && runways.map((r, i) => {
+      {/* Official FAA chart (airport diagram / approach) at close zoom */}
+      {chartRect && (
+        <Image testID="atc-close-chart" source={{ uri: closeChart!.uri }} resizeMode="stretch"
+          style={{ position: 'absolute', ...chartRect, backgroundColor: '#fff' }} />
+      )}
+
+      {/* Schematic runway overlay (close zoom, only when no official chart) */}
+      {!showChart && tileZ >= 13 && runways.map((r, i) => {
         const a = geoToScreen(r.lat1, r.lon1), b = geoToScreen(r.lat2, r.lon2);
         const len = Math.hypot(b.x - a.x, b.y - a.y);
         const ang = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
@@ -138,24 +166,25 @@ export default function ChartMap({ aircraft, traffic = [], runways = [], trail =
       })}
 
       {/* Own aircraft */}
-      <View style={{ position: 'absolute', left: ac.x - 14, top: ac.y - 14, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
-        <Ionicons name="airplane" size={24} color={C.pilot} style={{ transform: [{ rotate: `${aircraft.hdg}deg` }] }} />
+      {/* Ionicons "airplane" glyph points east (090°), so rotate by heading - 90 */}
+      <View testID="atc-own-aircraft" style={[styles.ownAc, { left: ac.x - 16, top: ac.y - 16, transform: [{ rotate: `${(aircraft.hdg || 0) - 90}deg` }] }]}>
+        <Ionicons name="airplane" size={26} color={showChart ? '#0077CC' : C.pilot} />
       </View>
 
       {/* Chart label */}
       <View style={styles.chartBadge}>
         <Ionicons name="map" size={12} color={C.atc} />
-        <Text style={styles.chartBadgeText}>{label}</Text>
+        <Text testID="atc-chart-label" style={styles.chartBadgeText} numberOfLines={1}>{label}</Text>
       </View>
       {/* Training notice */}
-      <View style={styles.trainBadge}><Text style={styles.trainText}>SOLO ENTRENAMIENTO — no para navegación real · FAA charts</Text></View>
+      <View style={styles.trainBadge}><Text style={styles.trainText} numberOfLines={1}>SOLO ENTRENAMIENTO · no para navegación real</Text></View>
 
       {/* Zoom + center controls */}
       <View style={styles.zoomCol}>
-        <TouchableOpacity style={styles.ctrlBtn} onPress={() => setZoom((z) => Math.min(MAXZ, z + 1))}><Ionicons name="add" size={22} color={C.text} /></TouchableOpacity>
-        <TouchableOpacity style={styles.ctrlBtn} onPress={() => setZoom((z) => Math.max(MINZ, z - 1))}><Ionicons name="remove" size={22} color={C.text} /></TouchableOpacity>
+        <TouchableOpacity testID="atc-zoom-in" style={styles.ctrlBtn} onPress={() => setZoom((z) => Math.min(MAXZ, z + 1))}><Ionicons name="add" size={22} color={C.text} /></TouchableOpacity>
+        <TouchableOpacity testID="atc-zoom-out" style={styles.ctrlBtn} onPress={() => setZoom((z) => Math.max(MINZ, z - 1))}><Ionicons name="remove" size={22} color={C.text} /></TouchableOpacity>
       </View>
-      <TouchableOpacity style={[styles.centerBtn, follow && styles.centerBtnOn]} onPress={() => { setFollow(true); }}>
+      <TouchableOpacity testID="atc-center-btn" style={[styles.centerBtn, follow && styles.centerBtnOn]} onPress={() => { setFollow(true); }}>
         <Ionicons name="locate" size={20} color={follow ? '#fff' : C.text} />
       </TouchableOpacity>
     </View>
@@ -164,14 +193,15 @@ export default function ChartMap({ aircraft, traffic = [], runways = [], trail =
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: '#0b1016', overflow: 'hidden' },
+  ownAc: { position: 'absolute', width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   trailDot: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: C.pilot },
   traffic: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: C.red, borderWidth: 1, borderColor: '#fff' },
-  chartBadge: { position: 'absolute', top: 8, left: 8, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: C.panel, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  chartBadgeText: { color: C.text, fontSize: 11, fontWeight: '700' },
-  trainBadge: { position: 'absolute', bottom: 8, left: 8, right: 70, backgroundColor: 'rgba(255,152,0,0.14)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  trainText: { color: '#FF9800', fontSize: 9, fontWeight: '600' },
+  chartBadge: { position: 'absolute', top: 8, left: 8, maxWidth: '78%', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: C.panel, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
+  chartBadgeText: { color: C.text, fontSize: 11, fontWeight: '700', flexShrink: 1 },
+  trainBadge: { position: 'absolute', top: 36, left: 8, maxWidth: '78%', backgroundColor: 'rgba(10,14,20,0.9)', borderLeftWidth: 3, borderLeftColor: '#FF9800', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
+  trainText: { color: '#FFB74D', fontSize: 10, fontWeight: '700' },
   zoomCol: { position: 'absolute', top: 8, right: 8, gap: 6 },
-  ctrlBtn: { width: 40, height: 40, borderRadius: 8, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
+  ctrlBtn: { width: 44, height: 44, borderRadius: 8, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
   centerBtn: { position: 'absolute', bottom: 12, right: 10, width: 44, height: 44, borderRadius: 22, backgroundColor: C.panel, alignItems: 'center', justifyContent: 'center' },
   centerBtnOn: { backgroundColor: C.atc },
 });

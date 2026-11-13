@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, KeyboardAvoidingView, Keyboard } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -55,7 +55,9 @@ export default function Session() {
   const [comActive, setComActive] = useState('127.250');
   const [comStandby, setComStandby] = useState('118.300');
   const [expectedFreq, setExpectedFreq] = useState('118.300');
-  const [expectedFacility, setExpectedFacility] = useState('Vega Tower');
+  const [expectedFacility, setExpectedFacility] = useState('');
+  const [paused, setPaused] = useState(false);
+  const [kbVisible, setKbVisible] = useState(false);
   const [xpdr, setXpdr] = useState('1200');
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
@@ -71,6 +73,18 @@ export default function Session() {
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const playerRef = useRef<AudioPlayer | null>(null);
+  const objRef = useRef<any[]>([]);
+  objRef.current = objectives;
+  const doneRef = useRef(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [held, setHeld] = useState(false);
+
+  // Session clock: runs independently of route holds, frozen while paused or after completion
+  useEffect(() => {
+    if (paused || !sc) return;
+    const id = setInterval(() => { if (!doneRef.current) setElapsedSec((t) => t + timeScale); }, 1000);
+    return () => clearInterval(id);
+  }, [paused, sc, timeScale]);
 
   useEffect(() => {
     Promise.all([
@@ -91,14 +105,32 @@ export default function Session() {
     return () => { try { playerRef.current?.remove(); } catch {} };
   }, [sessionId]);
 
-  // Aircraft animation
+  // Keyboard visibility (to offer a "hide keyboard" control)
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKbVisible(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKbVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
+  // Aircraft animation (frozen while paused; pausing never touches evaluation)
   useEffect(() => {
     const route = sc?.geo_route || sc?.route;
-    if (!route) return;
+    if (!route || paused) return;
     const total = (sc.est_minutes || 7) * 60;
     const id = setInterval(() => {
       setProgress((prev) => {
-        const next = Math.min(1, prev + timeScale / total);
+        // Hold points (e.g. stay at the ramp until taxi is read back)
+        // A hold is released when its objective is done, a later objective has started, or the flight is complete
+        const objs = objRef.current;
+        const hold = doneRef.current ? null : (sc.route_holds || []).find((h: any) => {
+          const idx = objs.findIndex((o) => o.id === h.until);
+          if (idx < 0 || objs[idx].status === 'done') return false;
+          return !objs.slice(idx + 1).some((o) => o.status !== 'pending');
+        });
+        const cap = hold ? hold.at : 1;
+        setHeld(prev >= cap);
+        if (prev >= cap) return prev;
+        const next = Math.min(cap, prev + timeScale / total);
         if (sc?.geo_route) {
           const g = geoAt(sc.geo_route, next);
           setTrail((tr) => {
@@ -110,7 +142,7 @@ export default function Session() {
       });
     }, 1000);
     return () => clearInterval(id);
-  }, [sc, timeScale]);
+  }, [sc, timeScale, paused]);
 
   const playAudio = useCallback((b64: string | null) => {
     if (!b64 || isWeb) return;
@@ -144,8 +176,9 @@ export default function Session() {
       } else if (r.atc) {
         playAudio(r.audio_base64);
       }
-      if (s.complete) promptFinishReady();
+      if (s.complete) { doneRef.current = true; promptFinishReady(); }
       setMessage('');
+      Keyboard.dismiss();
     } catch (e) {
       Alert.alert('Error', 'No se pudo enviar la transmisión.');
     } finally {
@@ -220,15 +253,26 @@ export default function Session() {
   const isGeo = sc.map_type === 'faa_charts' && Array.isArray(sc.geo_route) && sc.geo_route.length > 0;
   const g = isGeo ? geoAt(sc.geo_route, progress) : null;
   const p = posAt(sc.route || [{ x: 0.5, y: 0.5 }], progress);
-  const spd = g ? g.spd : p.spd;
+  const spd = held ? 0 : g ? g.spd : p.spd;
   const alt = g ? g.alt : p.alt;
   const hdg = g ? g.hdg : p.hdg;
   const trafficLL = isGeo && sc.geo_traffic?.[0]?.path
     ? [geoAt(sc.geo_traffic[0].path.map((q: any) => ({ ...q, alt_ft: 0, hdg: 0, spd_kt: 0 })), (progress * 1.3) % 1)]
     : [];
-  const elapsed = Math.round(progress * (sc.est_minutes || 7) * 60);
+  const elapsed = elapsedSec;
   const mmss = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
   const freqOk = Math.abs(parseFloat(comActive) - parseFloat(expectedFreq)) < 0.0005;
+  const canVoice = !isWeb && voiceEnabled;
+  const closeChart = sc.close_chart ? {
+    uri: apiService.atcTrainerChartUrl(sc.close_chart.name),
+    label: sc.close_chart.label,
+    minZoom: sc.close_chart.min_zoom ?? 14,
+    approx: !!sc.close_chart.approx,
+    bounds: sc.close_chart.bounds,
+  } : null;
+  const switchPanel = (p: Panel) => { Keyboard.dismiss(); setPanel(p); };
+  const toVoice = () => { Keyboard.dismiss(); setTextMode(false); };
+  const toText = () => setTextMode(true);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -236,15 +280,21 @@ export default function Session() {
       <View style={styles.topBar}>
         <TouchableOpacity onPress={confirmExit} style={styles.iconBtn}><Ionicons name="close" size={22} color={C.text} /></TouchableOpacity>
         <Text style={styles.topTitle} numberOfLines={1}>{session?.callsign} · {sc.name}</Text>
+        <TouchableOpacity testID="atc-pause-btn" onPress={() => setPaused((v) => !v)} style={[styles.pauseBtn, paused && styles.pauseBtnOn]}
+          accessibilityLabel={paused ? 'Reanudar' : 'Pausa'}>
+          <Ionicons name={paused ? 'play' : 'pause'} size={16} color="#fff" />
+          <Text style={styles.pauseText}>{paused ? 'Reanudar' : 'Pausa'}</Text>
+        </TouchableOpacity>
         <TouchableOpacity onPress={doFinish} style={styles.finishBtn} disabled={finishing}>
           {finishing ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.finishText}>Terminar</Text>}
         </TouchableOpacity>
       </View>
 
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       {/* HUD */}
       <View style={styles.hud}>
         <TouchableOpacity style={styles.hudItem} onPress={() => setTimeScale((t) => (t === 1 ? 4 : t === 4 ? 16 : 1))}>
-          <Text style={styles.hudLabel}>T ·{timeScale}x</Text><Text style={styles.hudValue}>{mmss}</Text>
+          <Text style={styles.hudLabel}>T ·{timeScale}x</Text><Text testID="atc-hud-time" style={[styles.hudValue, paused && { color: C.instr }]}>{paused ? 'PAUSA' : mmss}</Text>
         </TouchableOpacity>
         <Hud label="GS" value={`${spd}`} />
         <Hud label="ALT" value={`${alt}`} />
@@ -253,16 +303,18 @@ export default function Session() {
       </View>
 
       <View style={{ flex: 1 }}>
-        {panel === 'map' && (
+        {/* Geo map stays mounted (hidden) on other tabs so zoom/pan are preserved */}
+        {(panel === 'map' || isGeo) && (
           isGeo ? (
-            <View style={styles.mapWrap}>
+            <View style={[styles.mapWrap, panel !== 'map' && { display: 'none' }]}>
               <ChartMap
                 aircraft={{ lat: g!.lat, lon: g!.lon, hdg: g!.hdg }}
                 traffic={trafficLL}
                 runways={sc.runways || []}
                 trail={trail}
-                initialCenter={sc.center || { lat: g!.lat, lon: g!.lon }}
-                initialZoom={9}
+                initialCenter={{ lat: g!.lat, lon: g!.lon }}
+                initialZoom={sc.initial_zoom ?? 12}
+                closeChart={closeChart}
               />
               {/* Flight strip */}
               <View style={styles.flightStrip}>
@@ -289,7 +341,7 @@ export default function Session() {
         )}
 
         {panel === 'radio' && (
-          <ScrollView contentContainerStyle={{ padding: 14 }}>
+          <ScrollView contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {/* COM radio */}
             <View style={styles.radioPanel}>
               <Text style={styles.panelLabel}>COM1</Text>
@@ -298,7 +350,7 @@ export default function Session() {
                   <Text style={styles.freqTag}>ACTIVA</Text>
                   <Text style={[styles.freqVal, { color: freqOk ? C.green : C.atc }]}>{comActive}</Text>
                 </View>
-                <TouchableOpacity style={styles.swapBtn} onPress={swapFreq}><Ionicons name="swap-horizontal" size={22} color={C.text} /></TouchableOpacity>
+                <TouchableOpacity testID="atc-swap-btn" style={styles.swapBtn} onPress={swapFreq}><Ionicons name="swap-horizontal" size={22} color={C.text} /></TouchableOpacity>
                 <View style={styles.freqBox}>
                   <Text style={styles.freqTag}>STANDBY</Text>
                   <Text style={[styles.freqVal, { color: C.dim }]}>{comStandby}</Text>
@@ -312,11 +364,11 @@ export default function Session() {
               </View>
               {/* keypad to edit standby */}
               <Keypad value={comStandby} onChange={setComStandby} />
-              <TouchableOpacity style={styles.autotuneBtn} onPress={autotune}>
+              <TouchableOpacity testID="atc-autotune-btn" style={styles.autotuneBtn} onPress={autotune}>
                 <Ionicons name="flash" size={16} color="#fff" />
                 <Text style={styles.autotuneText}>Autotune standby ({expectedFreq})</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.atisBtn} onPress={playAtis}>
+              <TouchableOpacity testID="atc-atis-btn" style={styles.atisBtn} onPress={playAtis}>
                 <Ionicons name="volume-high" size={16} color={C.atc} />
                 <Text style={styles.atisText}>ATIS ({sc.frequencies?.ATIS}) — escuchar / repetir</Text>
               </TouchableOpacity>
@@ -340,7 +392,7 @@ export default function Session() {
         )}
 
         {panel === 'logs' && (
-          <ScrollView contentContainerStyle={{ padding: 14 }} ref={(r) => { /* could autoscroll */ }}>
+          <ScrollView contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             <Text style={styles.panelLabel}>OBJETIVOS</Text>
             {objectives.map((o) => (
               <View key={o.id} style={styles.objItem}>
@@ -349,7 +401,7 @@ export default function Session() {
               </View>
             ))}
             <Text style={[styles.panelLabel, { marginTop: 16 }]}>COMUNICACIONES</Text>
-            {transcript.length === 0 && <Text style={styles.emptyLog}>Aún no hay transmisiones. Obtén el ATIS y contacta a la torre.</Text>}
+            {transcript.length === 0 && <Text style={styles.emptyLog}>Aún no hay transmisiones. Obtén el ATIS y haz tu primera llamada.</Text>}
             {transcript.map((m, i) => (
               <View key={i} style={styles.logItem}>
                 <Text style={[styles.logRole, { color: m.role === 'pilot' ? C.pilot : m.role === 'atc' ? C.atc : C.instr }]}>
@@ -364,17 +416,30 @@ export default function Session() {
 
       {/* PTT / text input */}
       <View style={styles.inputBar}>
-        {(textMode || isWeb || !voiceEnabled) ? (
+        {(textMode || !canVoice) ? (
           <>
+            {canVoice && (
+              <TouchableOpacity testID="atc-to-voice" style={styles.textToggle} onPress={toVoice} accessibilityLabel="Usar micrófono">
+                <Ionicons name="mic" size={20} color={C.pilot} />
+              </TouchableOpacity>
+            )}
             <TextInput
+              testID="atc-msg-input"
               style={styles.msgInput}
               value={message}
               onChangeText={setMessage}
               placeholder="Escribe tu transmisión…"
               placeholderTextColor={C.dim}
-              multiline
+              returnKeyType="send"
+              blurOnSubmit
+              onSubmitEditing={() => transmit(message, true)}
             />
-            <TouchableOpacity style={styles.sendBtn} onPress={() => transmit(message, true)} disabled={sending || !message.trim()}>
+            {kbVisible && (
+              <TouchableOpacity testID="atc-hide-kb" style={styles.textToggle} onPress={Keyboard.dismiss} accessibilityLabel="Ocultar teclado">
+                <Ionicons name="chevron-down" size={22} color={C.text} />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity testID="atc-send-btn" style={styles.sendBtn} onPress={() => transmit(message, true)} disabled={sending || !message.trim()}>
               {sending ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="send" size={20} color="#fff" />}
             </TouchableOpacity>
           </>
@@ -392,19 +457,22 @@ export default function Session() {
                 </>
               )}
             </TouchableOpacity>
-            <TouchableOpacity style={styles.textToggle} onPress={() => setTextMode(true)}>
+            <TouchableOpacity testID="atc-to-text" style={styles.textToggle} onPress={toText}>
               <Ionicons name="text" size={20} color={C.dim} />
             </TouchableOpacity>
           </>
         )}
       </View>
+      </KeyboardAvoidingView>
 
-      {/* Bottom nav */}
+      {/* Bottom nav (hidden while typing so the field stays visible) */}
+      {!kbVisible && (
       <View style={styles.nav}>
-        <NavBtn icon="map" label="Mapa" active={panel === 'map'} onPress={() => setPanel('map')} />
-        <NavBtn icon="radio" label="Radio" active={panel === 'radio'} onPress={() => setPanel('radio')} />
-        <NavBtn icon="list" label="Logs" active={panel === 'logs'} onPress={() => setPanel('logs')} />
+        <NavBtn icon="map" label="Mapa" active={panel === 'map'} onPress={() => switchPanel('map')} />
+        <NavBtn icon="radio" label="Radio" active={panel === 'radio'} onPress={() => switchPanel('radio')} />
+        <NavBtn icon="list" label="Logs" active={panel === 'logs'} onPress={() => switchPanel('logs')} />
       </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -413,7 +481,7 @@ const Hud = ({ label, value }: { label: string; value: string }) => (
   <View style={styles.hudItem}><Text style={styles.hudLabel}>{label}</Text><Text style={styles.hudValue}>{value}</Text></View>
 );
 const NavBtn = ({ icon, label, active, onPress }: any) => (
-  <TouchableOpacity style={styles.navBtn} onPress={onPress}>
+  <TouchableOpacity testID={`atc-nav-${String(label).toLowerCase()}`} style={styles.navBtn} onPress={onPress}>
     <Ionicons name={icon} size={22} color={active ? C.atc : C.dim} />
     <Text style={[styles.navLabel, { color: active ? C.atc : C.dim }]}>{label}</Text>
   </TouchableOpacity>
@@ -442,6 +510,9 @@ const styles = StyleSheet.create({
   iconBtn: { padding: 6 },
   topTitle: { color: C.text, fontSize: 14, fontWeight: '600', flex: 1, marginHorizontal: 8 },
   finishBtn: { backgroundColor: C.red, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
+  pauseBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#1A2230', paddingHorizontal: 10, minHeight: 36, borderRadius: 8, marginRight: 8, borderWidth: 1, borderColor: C.border },
+  pauseBtnOn: { backgroundColor: C.instr, borderColor: C.instr },
+  pauseText: { color: '#fff', fontWeight: '700', fontSize: 12 },
   finishText: { color: '#fff', fontWeight: '700', fontSize: 13 },
   hud: { flexDirection: 'row', backgroundColor: C.card, borderBottomWidth: 1, borderBottomColor: C.border },
   hudItem: { flex: 1, alignItems: 'center', paddingVertical: 8 },
