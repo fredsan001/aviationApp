@@ -6,6 +6,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { AudioModule, useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
 import { useAppStore } from '../../../src/store/appStore';
+import { getPack, chartUri, savedScenario } from '../../../src/utils/atcPack';
+import ChartViewer from '../../../src/components/ChartViewer';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', text: '#E8EEF5', dim: '#8A99AD', green: '#4CAF50', amber: '#FF9800' };
 
@@ -13,7 +15,7 @@ type MicTest = 'idle' | 'recording' | 'playing' | 'ok' | 'denied' | 'blocked' | 
 const MIC_TEST_MS = 3000;
 
 export default function Briefing() {
-  const { scenarioId } = useLocalSearchParams<{ scenarioId: string }>();
+  const { scenarioId, icao } = useLocalSearchParams<{ scenarioId: string; icao?: string }>();
   const { accessCode } = useAppStore();
   const [sc, setSc] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -26,6 +28,8 @@ export default function Briefing() {
   const [micGranted, setMicGranted] = useState(false);
   const [micTest, setMicTest] = useState<MicTest>('idle');
   const [starting, setStarting] = useState(false);
+  const [packSaved, setPackSaved] = useState(false);
+  const [viewer, setViewer] = useState<{ uri: string; title: string } | null>(null);
   const isWeb = Platform.OS === 'web';
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const testPlayer = useRef<AudioPlayer | null>(null);
@@ -33,15 +37,21 @@ export default function Briefing() {
   useEffect(() => () => { try { testPlayer.current?.remove(); } catch {} }, []);
 
   useEffect(() => {
-    Promise.all([
-      apiService.atcTrainerScenario(scenarioId!),
-      apiService.atcTrainerConfig(),
-    ]).then(([detail, cfg]) => {
-      setSc(detail);
-      setAircraftList(cfg.aircraft || []);
-      setVoiceEnabled(!!cfg.voice_enabled);
-      if (!cfg.voice_enabled || isWeb) setTextMode(true);
-    }).catch(() => {}).finally(() => setLoading(false));
+    (async () => {
+      const pack = icao ? await getPack(icao) : null;
+      setPackSaved(!!pack);
+      try {
+        const [detail, cfg] = await Promise.all([apiService.atcTrainerScenario(scenarioId!), apiService.atcTrainerConfig()]);
+        setSc(detail);
+        setAircraftList(cfg.aircraft || []);
+        setVoiceEnabled(!!cfg.voice_enabled);
+        if (!cfg.voice_enabled || isWeb) setTextMode(true);
+      } catch {
+        // Offline: briefing + charts come from the copy saved on the phone
+        const local = savedScenario(pack, scenarioId!);
+        if (local) { setSc(local); setTextMode(true); }
+      } finally { setLoading(false); }
+    })();
   }, [scenarioId]);
 
   // Local-only mic test: record ~3 s, play it back. Nothing is uploaded or saved.
@@ -99,7 +109,7 @@ export default function Briefing() {
         callsign: callsign.trim().toUpperCase(), aircraft_type: aircraft,
         mode, text_mode: textMode || isWeb || !voiceEnabled, radio_realism: true,
       });
-      router.replace({ pathname: '/student/atc/session', params: { sessionId: session.id, scenarioId: scenarioId! } });
+      router.replace({ pathname: '/student/atc/session', params: { sessionId: session.id, scenarioId: scenarioId!, icao: sc.airport_icao } });
     } catch (e: any) {
       Alert.alert('Error', 'No se pudo iniciar la sesión. Verifica tu conexión.');
       setStarting(false);
@@ -108,6 +118,8 @@ export default function Briefing() {
 
   if (loading) return <SafeAreaView style={styles.container}><ActivityIndicator color={C.atc} style={{ marginTop: 60 }} /></SafeAreaView>;
   if (!sc) return <SafeAreaView style={styles.container}><Text style={styles.err}>Escenario no disponible</Text></SafeAreaView>;
+  // One chart of each kind (the detailed sectional, not the wide overview)
+  const charts = CHART_ORDER.map((k) => (sc.charts || []).filter((c: any) => c.kind === k).pop()).filter(Boolean);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -126,13 +138,28 @@ export default function Briefing() {
           <Row k="Pista activa" v={sc.airport?.runway} />
           <Row k="Altitud de circuito" v={`${sc.airport?.pattern_alt_ft} ft`} />
           <Row k="Meteorología" v={sc.weather} />
-          <Row k="ATIS" v={`Información ${sc.atis_letter}`} />
+          <Row k={sc.wx_key || 'ATIS'} v={sc.atis_letter ? `Información ${sc.atis_letter}` : `${sc.frequencies?.[sc.wx_key]} MHz`} />
         </Section>
 
         <Section title="Frecuencias">
           {sc.frequencies && Object.entries(sc.frequencies).map(([k, v]: any) => (
             <Row key={k} k={k} v={`${v} MHz`} />
           ))}
+        </Section>
+
+        <Section title="Cartas">
+          {charts.map((c: any) => (
+            <TouchableOpacity key={c.name} testID={`atc-chart-${c.kind}`} style={styles.chartRow}
+              onPress={() => setViewer({ uri: chartUri(sc.airport_icao, c, packSaved), title: `${sc.airport_icao} · ${c.label}` })}>
+              <Ionicons name={CHART_ICON[c.kind] || 'map-outline'} size={20} color={C.atc} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.objTitle}>{CHART_NAME[c.kind] || c.label}</Text>
+                <Text style={styles.objDetail}>{c.label}</Text>
+              </View>
+              <Ionicons name="expand-outline" size={18} color={C.dim} />
+            </TouchableOpacity>
+          ))}
+          <Text style={styles.micHint}>{packSaved ? 'Guardadas en el teléfono: se abren sin conexión.' : 'Se cargan en línea.'} Solo para entrenamiento.</Text>
         </Section>
 
         <Section title="Objetivos">
@@ -213,9 +240,14 @@ export default function Briefing() {
           {starting ? <ActivityIndicator color="#fff" /> : (<><Ionicons name="play" size={20} color="#fff" /><Text style={styles.startBtnText}>Comenzar sesión</Text></>)}
         </TouchableOpacity>
       </ScrollView>
+      <ChartViewer visible={!!viewer} uri={viewer?.uri || null} title={viewer?.title || ''} onClose={() => setViewer(null)} />
     </SafeAreaView>
   );
 }
+
+const CHART_ICON: Record<string, any> = { sectional: 'map-outline', airport_diagram: 'grid-outline', aerial: 'image-outline', approach: 'trending-down-outline', tac: 'map-outline' };
+const CHART_NAME: Record<string, string> = { sectional: 'Seccional', airport_diagram: 'Diagrama del aeropuerto', aerial: 'Aeropuerto (vista aérea)', approach: 'Aproximación', tac: 'Área terminal (TAC)' };
+const CHART_ORDER = ['sectional', 'tac', 'airport_diagram', 'aerial', 'approach'];
 
 const Section = ({ title, children }: any) => (
   <View style={styles.section}>
@@ -261,6 +293,7 @@ const styles = StyleSheet.create({
   settingsBtn: { alignSelf: 'flex-start', marginTop: 8, backgroundColor: C.amber, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 8 },
   settingsBtnText: { color: '#000', fontWeight: '700', fontSize: 13 },
   audioBtnText: { color: C.atc, fontSize: 14, fontWeight: '600' },
+  chartRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, minHeight: 48, borderBottomWidth: 1, borderBottomColor: C.border },
   textModeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
   textModeText: { color: C.text, fontSize: 14 },
   startBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: C.green, paddingVertical: 16, borderRadius: 12, marginTop: 20 },

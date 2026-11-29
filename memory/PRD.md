@@ -148,3 +148,12 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - Briefing: "Probar micrófono" graba 3 s y reproduce localmente (nada se sube), con manejo de permisos y botón Abrir Ajustes.
 - Tests: iteration_16/17 OK. tests/test_iteration14_atc_trainer.py quedó desactualizado (espera el setup viejo).
 - Pendiente: validar micrófono/voz/teclado en dispositivo real tras redeploy + nuevo build.
+
+## Iteración 18 (Entrenador ATC Fase 1 — aeropuertos, cartas offline, radio realista)
+- ✅ Selector de aeropuerto: KVNY, KOSU (State Ground/Tower, ATIS 121.35), KVTA (no controlado, ASOS 121.125 / CTAF 122.7). Datos en `backend/atc_data.py`.
+- ✅ Paquetes offline por aeropuerto (`/api/atc/trainer/airports/{icao}/pack`, `src/utils/atcPack.ts`): seccional amplia+detalle, TAC (KVNY), diagrama/vista aérea, aproximación; descarga con progreso, tamaño y borrar. Generador: `backend/atc_charts/build_charts.py`.
+- ✅ Briefing "Cartas" con visor a pantalla completa (zoom/pan).
+- ✅ Sesión: tarjeta de instrucciones, frecuencia inicial aleatoria, ATIS/ASOS en bucle solo sintonizado, tráfico ambiente por nivel (low/medium/high), aviso "frecuencia ocupada", teclado COM de 6 dígitos con punto automático, sugerencia por inactividad (12 s), rodaje por calles con rumbo de avance.
+- ✅ Audio: cadena VHF propia (`backend/atc_radio.py`), controlador ~18% más rápido, voces de pilotos distintas, caché en disco del tráfico.
+- ✅ Guard backend: Ground nunca autoriza despegue (se reemplaza por hand-off a Torre).
+- Pendiente: validar en dispositivo (audio, micrófono, descarga offline).

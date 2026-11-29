@@ -11,26 +11,24 @@ import os
 import io
 import json
 import re
-import base64
 import uuid
+import random
 import logging
 from datetime import datetime
 from typing import Optional, List
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+import atc_radio
+from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, traffic_scripts, rwy_words
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/atc/trainer")
 
-# Official FAA chart images (rendered once from public FAA d-TPP products, cycle 2612).
-CHART_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "atc_charts")
-# Airport Diagram is precisely geo-referenced from its own lat/lon graticule.
-KVNY_AD_BOUNDS = {"north": 34.224735, "south": 34.190048, "west": -118.503895, "east": -118.476660}
-# Approach plate: plan view is only approximately to scale; alignment is best-effort.
-KVNY_APP_BOUNDS = {"north": 34.330, "south": 34.090, "west": -118.700, "east": -118.280}
 
 # Injected from server.py
 _db = None
@@ -45,74 +43,13 @@ def init(db, llm_key: Optional[str], radio_effect_fn=None):
     _radio_effect = radio_effect_fn
 
 
-# ---------------------------------------------------------------------------
-# ElevenLabs voices (realistic default public voices, configurable later)
-# ---------------------------------------------------------------------------
-ELEVEN_VOICES = {
-    "ground": "TxGEqnHWrfWFTfGW9XjX",    # Josh
-    "tower": "pNInz6obpgDQGcFmaJgB",      # Adam
-    "approach": "onwK4e9ZLuTAKqWW03F9",   # Daniel
-    "atis": "21m00Tcm4TlvDq8ikWAM",       # Rachel
-    "default": "pNInz6obpgDQGcFmaJgB",    # Adam
-}
-ELEVEN_MODEL = "eleven_multilingual_v2"
-
-
-def _voice_for_facility(facility: str) -> str:
-    f = (facility or "").lower()
-    if "ground" in f:
-        return ELEVEN_VOICES["ground"]
-    if "atis" in f or "information" in f:
-        return ELEVEN_VOICES["atis"]
-    if "approach" in f or "departure" in f or "center" in f:
-        return ELEVEN_VOICES["approach"]
-    if "tower" in f or "traffic" in f:
-        return ELEVEN_VOICES["tower"]
-    return ELEVEN_VOICES["default"]
-
-
-def _eleven_key() -> Optional[str]:
-    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
-    return key or None
-
 
 def voice_enabled() -> bool:
-    return _eleven_key() is not None
-
-
-def synth_speech(text: str, facility: str, radio_realism: bool = True) -> Optional[str]:
-    """Return base64 mp3 for the given text, or None when voice is unavailable."""
-    key = _eleven_key()
-    if not key or not text or not text.strip():
-        return None
-    try:
-        from elevenlabs import ElevenLabs, VoiceSettings
-        client = ElevenLabs(api_key=key)
-        audio_iter = client.text_to_speech.convert(
-            text=text,
-            voice_id=_voice_for_facility(facility),
-            model_id=ELEVEN_MODEL,
-            voice_settings=VoiceSettings(
-                stability=0.55,
-                similarity_boost=0.8,
-                style=0.0,
-                use_speaker_boost=True,
-            ),
-        )
-        audio = b"".join(audio_iter)
-        if radio_realism and _radio_effect is not None:
-            try:
-                audio = _radio_effect(audio)
-            except Exception as e:  # noqa
-                logger.warning(f"radio effect skipped: {e}")
-        return base64.b64encode(audio).decode("utf-8")
-    except Exception as e:
-        logger.error(f"ElevenLabs TTS failed: {e}")
-        return None
+    return atc_radio.eleven_key() is not None
 
 
 def transcribe_speech(audio_bytes: bytes) -> Optional[str]:
-    key = _eleven_key()
+    key = atc_radio.eleven_key()
     if not key:
         return None
     try:
@@ -147,165 +84,6 @@ def phonetic(callsign: str) -> str:
     return ' '.join(_PHON.get(c.upper(), c) for c in (callsign or ''))
 
 
-# ---------------------------------------------------------------------------
-# Scenario catalog — one playable + several "coming soon"
-# ---------------------------------------------------------------------------
-VNY = {
-    "icao": "KVNY",
-    "name": "Van Nuys",
-    "class": "D",
-    "runway": "16L",
-    "pattern_alt_ft": 1800,
-    "field_elev_ft": 802,
-    "atis_letter": "Bravo",
-    "weather": "Wind 290 at 7, visibility 10, few clouds 4000, altimeter 29.95",
-    "frequencies": {
-        "ATIS": "118.450",
-        "Ground": "121.700",
-        "Tower": "119.300",
-        "Approach": "134.200",
-    },
-    "center": {"lat": 34.2098, "lon": -118.4898},
-    "runways": [
-        {"id": "16R/34L", "lat1": 34.2320, "lon1": -118.4894, "lat2": 34.2010, "lon2": -118.4840},
-        {"id": "16L/34R", "lat1": 34.2286, "lon1": -118.4954, "lat2": 34.2112, "lon2": -118.4924},
-    ],
-    "charts": {
-        "sectional_service": "VFR_Sectional",
-        "tac_service": "VFR_Terminal",
-        "attribution": "FAA Aeronautical Charts (public domain)",
-        "effective": "Ciclo FAA vigente",
-    },
-}
-
-# Left downwind arrival to runway 16L, approaching from the east (real lat/lon)
-VNY_ROUTE = [
-    {"lat": 34.2150, "lon": -118.3000, "alt_ft": 2500, "hdg": 270, "spd_kt": 110, "label": "10 mi Este"},
-    {"lat": 34.2150, "lon": -118.4300, "alt_ft": 1800, "hdg": 270, "spd_kt": 100, "label": "Entrada circuito"},
-    {"lat": 34.2080, "lon": -118.4820, "alt_ft": 1800, "hdg": 340, "spd_kt": 95, "label": "Viento en cola izq"},
-    {"lat": 34.2320, "lon": -118.4810, "alt_ft": 1600, "hdg": 340, "spd_kt": 90, "label": "Mitad viento en cola"},
-    {"lat": 34.2360, "lon": -118.4900, "alt_ft": 1300, "hdg": 250, "spd_kt": 85, "label": "Base"},
-    {"lat": 34.2286, "lon": -118.4954, "alt_ft": 1000, "hdg": 160, "spd_kt": 75, "label": "Final 16L"},
-    {"lat": 34.2140, "lon": -118.4930, "alt_ft": 802, "hdg": 160, "spd_kt": 65, "label": "Toma 16L"},
-]
-VNY_TRAFFIC = [
-    {"id": "traffic1", "label": "Tráfico (Cessna)", "path": [
-        {"lat": 34.2000, "lon": -118.5200}, {"lat": 34.2150, "lon": -118.5000},
-        {"lat": 34.2300, "lon": -118.4850}, {"lat": 34.2450, "lon": -118.4700},
-    ]},
-]
-
-# Ground: ramp -> taxi -> hold short 16L -> takeoff (coords read off the geo-referenced FAA Airport Diagram)
-VNY_GROUND_ROUTE = [
-    {"lat": 34.216773, "lon": -118.496392, "alt_ft": 802, "hdg": 90, "spd_kt": 0, "label": "Rampa"},
-    {"lat": 34.216640, "lon": -118.492880, "alt_ft": 802, "hdg": 92, "spd_kt": 12, "label": "Rodaje"},
-    {"lat": 34.218153, "lon": -118.490166, "alt_ft": 802, "hdg": 40, "spd_kt": 8, "label": "Punto de espera 16L"},
-    {"lat": 34.218896, "lon": -118.489464, "alt_ft": 802, "hdg": 164, "spd_kt": 0, "label": "Alineado 16L"},
-    {"lat": 34.213323, "lon": -118.489272, "alt_ft": 802, "hdg": 176, "spd_kt": 55, "label": "Carrera de despegue"},
-    {"lat": 34.208281, "lon": -118.489017, "alt_ft": 950, "hdg": 177, "spd_kt": 70, "label": "Rotación"},
-    {"lat": 34.196000, "lon": -118.488500, "alt_ft": 1600, "hdg": 178, "spd_kt": 85, "label": "Ascenso inicial"},
-]
-
-ARRIVAL_FLOW = (
-    "1) Pilot obtains ATIS.\n"
-    "2) Pilot makes initial call to {airport_name} Tower ({twr}) with position, altitude, intentions and ATIS code.\n"
-    "3) Tower instructs to enter left downwind runway {runway}; pilot reads back.\n"
-    "4) Pilot reports midfield left downwind.\n"
-    "5) Tower clears to land runway {runway}; pilot reads back. (FINAL step)\n"
-    "The pilot starts 10 miles east at 2500 ft. Only Tower is used in this exercise."
-)
-GROUND_FLOW = (
-    "1) Pilot obtains ATIS.\n"
-    "2) Pilot contacts {airport_name} Ground ({gnd}) from the ramp and requests taxi for a VFR departure.\n"
-    "3) Ground issues taxi to runway {runway} via taxiway Alpha, cross runway 16R, hold short of runway {runway}; pilot reads back including the runway crossing and the hold short.\n"
-    "4) Ground then hands off: 'contact {airport_name} Tower on {twr}'. The pilot calls Tower holding short, ready for departure.\n"
-    "5) Tower clears for takeoff runway {runway}; pilot reads back. (FINAL step)\n"
-    "The pilot starts parked at the ramp. Ground first, then Tower. While talking to Ground, speak as Ground."
-)
-
-SCENARIOS = {
-    "vfr_departure_classd": {
-        "id": "vfr_departure_classd",
-        "name": "Rodaje y Despegue — Clase D",
-        "objective": "Pedir rodaje a Superficie, rodar a la pista, pasar a Torre y recibir autorización de despegue.",
-        "operation": "Rodaje / Salida VFR",
-        "environment": "Diurno, VMC (aeropuerto real — material de entrenamiento)",
-        "airport": VNY,
-        "difficulty": "Básico",
-        "est_minutes": 5,
-        "playable": True,
-        "briefing": (
-            "Estás estacionado en la rampa de Van Nuys (KVNY). Primero escucha el ATIS, luego llama a "
-            "Superficie (Ground 121.7) y pide rodaje para una salida VFR. Lee de vuelta la ruta de rodaje "
-            "y el 'hold short'. Cuando Superficie te pase a Torre, cambia a 119.3, avisa que estás listo "
-            "y lee de vuelta la autorización de despegue de la pista 16L. Cartas FAA reales — solo para entrenamiento."
-        ),
-        "start": {"lat": 34.216773, "lon": -118.496392, "alt_ft": 802, "hdg": 90, "spd_kt": 0, "label": "Rampa"},
-        "geo_route": VNY_GROUND_ROUTE,
-        "geo_traffic": [],
-        "map_type": "faa_charts",
-        "initial_zoom": 15,
-        # Aircraft waits at the ramp until taxi is read back, and at the hold-short line until takeoff clearance
-        "route_holds": [{"until": "taxi_readback", "at": 0.0}, {"until": "takeoff", "at": 0.3333}],
-        "close_chart": {"name": "kvny_ad", "label": "Diagrama de aeropuerto FAA", "bounds": KVNY_AD_BOUNDS, "min_zoom": 14, "approx": False},
-        "flow": GROUND_FLOW,
-        "critical": "taxi_readback, takeoff",
-        "objectives": [
-            {"id": "atis", "title": "Obtener ATIS", "detail": "Escucha el ATIS y anota la información vigente."},
-            {"id": "taxi_request", "title": "Pedir rodaje a Superficie", "detail": "Llama a Ground: matrícula, posición (rampa), salida VFR e información ATIS."},
-            {"id": "taxi_readback", "title": "Lectura de rodaje", "detail": "Lee de vuelta la pista, la ruta de rodaje, el cruce de la 16R y el 'hold short'."},
-            {"id": "tower_contact", "title": "Contactar a Torre", "detail": "Cambia a 119.3 y avisa a Torre que estás en espera, listo para salir."},
-            {"id": "takeoff", "title": "Lectura de despegue", "detail": "Lee de vuelta 'runway one six left, cleared for takeoff'."},
-        ],
-        "expected": {"facility": "Van Nuys Ground", "frequency": "121.700"},
-    },
-    "vfr_arrival_classd": {
-        "id": "vfr_arrival_classd",
-        "name": "Llegada VFR — Espacio Clase D",
-        "objective": "Contactar a la torre e integrarte al circuito para aterrizar en un aeropuerto Clase D.",
-        "operation": "Llegada VFR",
-        "environment": "Diurno, VMC (aeropuerto real — material de entrenamiento)",
-        "airport": VNY,
-        "difficulty": "Básico",
-        "est_minutes": 7,
-        "playable": True,
-        "briefing": (
-            "Vuelas una aeronave de aviación general e ingresas al espacio aéreo Clase D de "
-            "Van Nuys (KVNY), en el área terminal de Los Ángeles. Estás 10 millas al este, 2500 pies. "
-            "Primero obtén el ATIS, luego contacta a la Torre, integra el circuito por viento en cola "
-            "izquierdo a la pista 16L y aterriza. Cartas FAA reales — solo para entrenamiento."
-        ),
-        "start": {"lat": 34.2150, "lon": -118.3000, "alt_ft": 2500, "hdg": 270, "spd_kt": 110, "label": "Inicio"},
-        "geo_route": VNY_ROUTE,
-        "geo_traffic": VNY_TRAFFIC,
-        "map_type": "faa_charts",
-        "initial_zoom": 12,
-        "close_chart": {"name": "kvny_ils16r", "label": "Aproximación FAA ILS 16R", "bounds": KVNY_APP_BOUNDS, "min_zoom": 13, "approx": True},
-        "flow": ARRIVAL_FLOW,
-        "critical": "initial_call, landing",
-        "objectives": [
-            {"id": "atis", "title": "Obtener ATIS", "detail": "Escucha el ATIS y anota la información vigente."},
-            {"id": "initial_call", "title": "Llamada inicial a Torre", "detail": "Reporta posición, altitud, intención y la información ATIS."},
-            {"id": "pattern_entry", "title": "Lectura de entrada al circuito", "detail": "Lee de vuelta la instrucción de ingreso (viento en cola izquierdo pista 16 izquierda)."},
-            {"id": "midfield", "title": "Reporte en viento en cola", "detail": "Reporta a mitad de viento en cola izquierdo."},
-            {"id": "landing", "title": "Lectura de autorización de aterrizaje", "detail": "Lee de vuelta 'cleared to land runway one six left'."},
-        ],
-        "expected": {"facility": "Van Nuys Tower", "frequency": "119.300"},
-    },
-    "flight_following": {
-        "id": "flight_following", "name": "Flight Following (VFR)",
-        "objective": "Solicitar y mantener seguimiento de tránsito.", "operation": "En ruta",
-        "environment": "Diurno, VMC", "airport": VNY, "difficulty": "Intermedio",
-        "est_minutes": 8, "playable": False,
-    },
-    "non_towered": {
-        "id": "non_towered", "name": "Operación sin Torre (CTAF)",
-        "objective": "Autoanuncios en aeropuerto no controlado.", "operation": "Circuito",
-        "environment": "Diurno, VMC", "airport": VNY, "difficulty": "Básico",
-        "est_minutes": 6, "playable": False,
-    },
-}
-
 AIRCRAFT = [
     {"type": "Cessna 172", "category": "light"},
     {"type": "Piper Cherokee", "category": "light"},
@@ -319,9 +97,50 @@ def _scenario_card(s: dict) -> dict:
         "id": s["id"], "name": s["name"], "objective": s["objective"],
         "operation": s["operation"], "environment": s["environment"],
         "airport_name": s["airport"]["name"], "airport_icao": s["airport"]["icao"],
+        "towered": s["airport"]["towered"],
         "difficulty": s["difficulty"], "est_minutes": s["est_minutes"],
         "playable": s.get("playable", False),
     }
+
+
+def _chart_url(file: str) -> str:
+    return f"/api/atc/trainer/chart/{file.rsplit('.', 1)[0]}"
+
+
+def _charts_public(ap: dict) -> list:
+    out = []
+    for c in ap["charts"]:
+        p = os.path.join(CHART_DIR, c["file"])
+        out.append({**c, "url": _chart_url(c["file"]), "bytes": os.path.getsize(p) if os.path.isfile(p) else 0})
+    return out
+
+
+def _wx_key(ap: dict) -> str:
+    return "ATIS" if "ATIS" in ap["frequencies"] else "ASOS"
+
+
+def _wx_text(ap: dict) -> str:
+    if ap["towered"]:
+        return (f"{ap['name']} information {ap['atis_letter']}, {ap['atis_time']}. {ap['wx_spoken']}. "
+                f"Landing and departing runway {rwy_words(ap['runway'])}. "
+                f"Advise on initial contact you have information {ap['atis_letter']}.")
+    return (f"{ap['name'].split(' (')[0]}, {ap['atc_name']} Regional Airport automated weather observation, {ap['atis_time']}. "
+            f"{ap['wx_spoken']}.")
+
+
+# Valid VHF COM frequencies that belong to no station in any training airport
+def _random_unused_freq() -> str:
+    used = {v for ap in AIRPORTS.values() for v in ap["frequencies"].values()}
+    used |= {"121.500", "122.750", "123.450", "122.800", "122.900", "123.000"}
+    while True:
+        f = f"{random.randrange(118000, 136000, 25) / 1000:.3f}"
+        if f not in used:
+            return f
+
+
+def _fmt_say(t: str, acft: str, cs_phon: str) -> str:
+    return t.replace("{acft}", acft).replace("{cs}", cs_phon)
+
 
 
 # ---------------------------------------------------------------------------
@@ -330,12 +149,13 @@ def _scenario_card(s: dict) -> dict:
 DIRECTOR_SYSTEM = """You are the simulation director for an aviation English training exercise. You play BOTH the Air Traffic Controller (speaking realistic FAA/ICAO English radio phraseology) AND a flight instructor (giving short comments IN SPANISH).
 
 TRAINING AIRPORT: {airport_name} {icao}, Class {airspace}. Active runway {runway}. Pattern altitude {pattern_alt} ft. Weather: {weather}. ATIS information {atis}.
-FREQUENCIES: ATIS {atis_freq}, Ground {gnd}, Tower {twr}, Approach {app}.
+FREQUENCIES: {freqs}.
 AIRCRAFT: {aircraft}, callsign {callsign} (spoken {callsign_phon}).
 SCENARIO: {scenario_name}
 EXPECTED FLOW (progress the exercise naturally along these steps):
 {flow}
 The pilot is currently talking to: {current_facility}.
+Aircraft current position: {position}.
 
 OBJECTIVES (ids, in order): {objectives}
 
@@ -419,6 +239,33 @@ def _freq_equal(a, b) -> bool:
         return False
 
 
+CTAF_SYSTEM = """You are the evaluator for a NON-TOWERED airport training exercise (CTAF self-announcements). There is NO controller: never write ATC text. You give a SHORT instructor comment IN SPANISH.
+
+AIRPORT: {airport_name} ({icao}), non-towered. CTAF {ctaf}. Runway in use {runway}, left traffic, pattern altitude {pattern_alt} ft. Weather: {weather}.
+AIRCRAFT: {aircraft}, callsign {callsign} (spoken {callsign_phon}).
+Aircraft current position: {position}.
+
+Correct self-announcement format: "<{atc_name}> traffic, <aircraft type/callsign>, <position>, <intentions>, <{atc_name}>".  The airport may also be called "Newark" or "Licking County".
+OBJECTIVES (ids, in order; each is one announcement): {objectives}
+Current objective statuses: {obj_status}
+
+CONVERSATION SO FAR (most recent last):
+{transcript}
+
+The pilot just transmitted on the CTAF: "{pilot}"
+Current mode: {mode} (guided = helpful hints; evaluation = minimal hints).
+
+RULES:
+- "atc" MUST always be "".
+- Decide which objective this announcement corresponds to (by its content and the aircraft position). Mark it "done" if the format is complete (airport + traffic at the start, callsign, position, intention, airport name at the end) and it matches the phase; "needs_correction" if the phase is right but the format is incomplete or wrong (explain briefly in Spanish what was missing).
+- Never mark an objective done that the pilot has not announced. Never change objectives that are already done.
+- If the transmission is empty or unintelligible, do not penalize: ask (in Spanish) to repeat.
+- session_complete = true ONLY when ctaf_clear is done.
+
+Return ONLY valid minified JSON, no markdown, with this exact shape:
+{{"atc":"","facility":"{facility}","instructor":"<spanish comment>","objectives":[{{"id":"ctaf_taxi","status":"done"}}],"readback_correct":true,"session_complete":false}}"""
+
+
 # ---------------------------------------------------------------------------
 # Request models
 # ---------------------------------------------------------------------------
@@ -436,6 +283,7 @@ class TransmitReq(BaseModel):
     message: str
     frequency: Optional[str] = None
     is_text: bool = False  # pilot typed instead of spoke
+    position: Optional[str] = None  # aircraft position label shown on the map
 
 
 class TuneReq(BaseModel):
@@ -455,9 +303,35 @@ async def get_config():
     return {"voice_enabled": voice_enabled(), "aircraft": AIRCRAFT}
 
 
+@router.get("/airports")
+async def list_airports():
+    out = []
+    for ap in AIRPORTS.values():
+        charts = _charts_public(ap)
+        out.append({
+            "icao": ap["icao"], "name": ap["name"], "city": ap["city"], "class": ap["class"],
+            "towered": ap["towered"], "frequencies": ap["frequencies"],
+            "pack_bytes": sum(c["bytes"] for c in charts),
+            "scenario_count": sum(1 for s in SCENARIOS.values() if s["airport_icao"] == ap["icao"] and s.get("playable")),
+        })
+    return out
+
+
+@router.get("/airports/{icao}/pack")
+async def airport_pack(icao: str):
+    """Everything needed to keep an airport on the phone: chart files + scenario texts."""
+    ap = AIRPORTS.get(icao.upper())
+    if not ap:
+        raise HTTPException(status_code=404, detail="Airport not found")
+    charts = _charts_public(ap)
+    scen = [await scenario_detail(s["id"]) for s in SCENARIOS.values() if s["airport_icao"] == ap["icao"] and s.get("playable")]
+    return {"icao": ap["icao"], "version": "2612", "charts": charts, "scenarios": scen,
+            "total_bytes": sum(c["bytes"] for c in charts)}
+
+
 @router.get("/scenarios")
-async def list_scenarios():
-    return [_scenario_card(s) for s in SCENARIOS.values()]
+async def list_scenarios(airport: Optional[str] = None):
+    return [_scenario_card(s) for s in SCENARIOS.values() if not airport or s["airport_icao"] == airport.upper()]
 
 
 @router.get("/scenarios/{scenario_id}")
@@ -467,24 +341,29 @@ async def scenario_detail(scenario_id: str):
         raise HTTPException(status_code=404, detail="Scenario not found")
     if not s.get("playable"):
         return {**_scenario_card(s), "playable": False, "coming_soon": True}
+    ap = s["airport"]
+    charts = _charts_public(ap)
+    close = next((c for c in charts if c["name"] == s.get("close_chart")), None)
     return {
         **_scenario_card(s),
         "briefing": s["briefing"],
-        "airport": s["airport"],
-        "weather": s["airport"]["weather"],
-        "atis_letter": s["airport"]["atis_letter"],
-        "frequencies": s["airport"]["frequencies"],
+        "airport": {k: v for k, v in ap.items() if k != "charts"},
+        "weather": ap["weather"],
+        "atis_letter": ap["atis_letter"],
+        "wx_key": _wx_key(ap),
+        "frequencies": ap["frequencies"],
         "objectives": s["objectives"],
-        "start": s["start"],
-        "map_type": s.get("map_type", "schematic"),
+        "start": s["geo_route"][0],
+        "map_type": s.get("map_type", "faa_charts"),
         "geo_route": s.get("geo_route", []),
         "geo_traffic": s.get("geo_traffic", []),
-        "charts": s["airport"].get("charts"),
-        "center": s["airport"].get("center"),
-        "runways": s["airport"].get("runways", []),
+        "center": ap.get("center"),
+        "runways": ap.get("runways", []),
         "initial_zoom": s.get("initial_zoom", 12),
-        "close_chart": s.get("close_chart"),
+        "charts": charts,
+        "close_chart": {**close, "min_zoom": close.get("min_zoom", 13)} if close else None,
         "route_holds": s.get("route_holds", []),
+        "ctaf": bool(s.get("ctaf")),
         "voice_enabled": voice_enabled(),
     }
 
@@ -492,14 +371,15 @@ async def scenario_detail(scenario_id: str):
 @router.get("/chart/{name}")
 async def get_chart(name: str):
     safe = re.sub(r"[^a-z0-9_]", "", name.lower())
-    path = os.path.join(CHART_DIR, f"{safe}.png")
-    if not safe or not os.path.isfile(path):
-        raise HTTPException(status_code=404, detail="Chart not found")
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    for ext, mt in (("png", "image/png"), ("jpg", "image/jpeg")):
+        path = os.path.join(CHART_DIR, f"{safe}.{ext}")
+        if safe and os.path.isfile(path):
+            return FileResponse(path, media_type=mt, headers={"Cache-Control": "public, max-age=604800"})
+    raise HTTPException(status_code=404, detail="Chart not found")
 
 
 def _detect_handoff(atc_text: str, ap: dict) -> Optional[tuple]:
-    """'contact van nuys tower on one one niner point three' -> (facility, frequency) of the NEW controller."""
+    """'contact state tower on one one eight point eight' -> (facility, frequency) of the NEW controller."""
     t = (atc_text or "").lower()
     m = re.search(r"contact\s+(?:[a-z]+\s+){0,3}?(tower|ground|approach|departure)\b", t)
     if not m:
@@ -507,9 +387,9 @@ def _detect_handoff(atc_text: str, ap: dict) -> Optional[tuple]:
     who = m.group(1)
     fq = ap["frequencies"]
     for key, label in (("tower", "Tower"), ("ground", "Ground"), ("approach", "Approach"), ("departure", "Approach")):
-        if key in who:
+        if key in who and label in fq:
             name = "Departure" if key == "departure" else label
-            return f"{ap['name']} {name}", fq[label]
+            return f"{ap['atc_name']} {name}", fq[label]
     return None
 
 
@@ -525,9 +405,17 @@ async def create_session(req: CreateSessionReq):
 
     callsign = (req.callsign or "N428AE").upper().strip()
     aircraft = req.aircraft_type or AIRCRAFT[0]["type"]
+    acft_word = aircraft.split()[0] if aircraft.split()[0] != "Piper" else "Cherokee"
+    cs_phon = phonetic(callsign[1:] if callsign.startswith("N") and len(callsign) > 3 else callsign).lower()
     session_id = str(uuid.uuid4())
-    objectives = [{"id": o["id"], "title": o["title"], "detail": o["detail"], "status": "pending"} for o in s["objectives"]]
+    objectives = [{"id": o["id"], "title": o["title"], "detail": o["detail"],
+                   "instruction": o.get("instruction", ""), "say": _fmt_say(o.get("say", ""), acft_word, cs_phon),
+                   "status": "pending"} for o in s["objectives"]]
     objectives[0]["status"] = "active"
+
+    # Ambient traffic grows with experience: first 2 sessions low, then medium, then high
+    done_before = await _db.atc_attempts_v2.count_documents({"access_code": req.access_code.upper()})
+    level = "low" if done_before < 2 else "medium" if done_before < 6 else "high"
 
     doc = {
         "id": session_id,
@@ -541,11 +429,12 @@ async def create_session(req: CreateSessionReq):
         "radio_realism": req.radio_realism,
         "active_frequency": s["expected"]["frequency"],
         "active_facility": s["expected"]["facility"],
-        "tuned_frequency": s["airport"]["frequencies"]["ATIS"],
+        "tuned_frequency": _random_unused_freq(),
         "transponder": "1200",
         "objectives": objectives,
         "transcript": [],
         "atis_obtained": False,
+        "traffic_level": level,
         "complete": False,
         "created_at": datetime.utcnow(),
         "updated_at": datetime.utcnow(),
@@ -587,16 +476,15 @@ async def set_transponder(session_id: str, req: TransponderReq):
     return {"transponder": req.code or doc.get("transponder"), "ident": req.ident}
 
 
+_ATIS_AUDIO = {}
+
+
 @router.get("/sessions/{session_id}/atis")
 async def get_atis(session_id: str):
     doc = await _get_session(session_id)
     s = SCENARIOS[doc["scenario_id"]]
     ap = s["airport"]
-    text = (
-        f"{ap['name']} information {ap['atis_letter']}. {ap['weather']}. "
-        f"Landing and departing runway {' '.join(ap['runway'])}. "
-        f"Advise on initial contact you have information {ap['atis_letter']}."
-    )
+    text = _wx_text(ap)
     # Mark atis objective done
     objs = doc["objectives"]
     for o in objs:
@@ -608,8 +496,32 @@ async def get_atis(session_id: str):
     await _db.atc_sessions_v2.update_one(
         {"id": session_id}, {"$set": {"objectives": objs, "atis_obtained": True, "updated_at": datetime.utcnow()}}
     )
-    audio = synth_speech(text, "ATIS", doc.get("radio_realism", True))
-    return {"text": text, "audio_base64": audio, "letter": ap["atis_letter"], "objectives": objs}
+    audio, ms = _ATIS_AUDIO.get(text, (None, 0))
+    if not audio and voice_enabled():
+        audio, ms = await run_in_threadpool(atc_radio.speak, text, "ATIS", "atis", doc.get("radio_realism", True))
+        if audio:
+            _ATIS_AUDIO[text] = (audio, ms)
+    return {"text": text, "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms([("x", text)]),
+            "letter": ap["atis_letter"], "objectives": objs}
+
+
+@router.get("/sessions/{session_id}/traffic")
+async def get_traffic(session_id: str, frequency: str, chain: bool = False):
+    """Ambient radio traffic on the tuned frequency (other aircraft). Never affects the student's clearances."""
+    doc = await _get_session(session_id)
+    ap = SCENARIOS[doc["scenario_id"]]["airport"]
+    fac = next((k for k, v in ap["frequencies"].items() if _freq_equal(v, frequency)), None)
+    scripts = traffic_scripts(ap).get(fac or "", [])
+    if not scripts:
+        return {"lines": [], "audio_base64": None, "duration_ms": 0, "facility": fac}
+    picks = random.sample(scripts, 2 if chain and len(scripts) > 1 else 1)
+    lines = [ln for p in picks for ln in p]
+    facility = f"{ap['atc_name']} {fac}" if fac != "CTAF" else f"{ap['atc_name']} Traffic"
+    audio, ms = (None, 0)
+    if voice_enabled():
+        audio, ms = await run_in_threadpool(atc_radio.exchange, lines, facility)
+    return {"lines": [{"who": "atc" if w == "atc" else "pilot", "text": t} for w, t in lines],
+            "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms(lines), "facility": facility}
 
 
 @router.post("/sessions/{session_id}/transmit")
@@ -645,37 +557,65 @@ async def transmit(session_id: str, req: TransmitReq):
     t_lines = "\n".join(
         f"{m['role'].upper()}: {m['text']}" for m in recent if m.get("text")
     ) or "(none yet)"
-    user = DIRECTOR_SYSTEM.format(
-        airport_name=ap["name"], icao=ap["icao"], airspace=ap["class"], runway=ap["runway"],
-        pattern_alt=ap["pattern_alt_ft"], weather=ap["weather"], atis=ap["atis_letter"],
-        atis_freq=ap["frequencies"]["ATIS"], gnd=ap["frequencies"]["Ground"],
-        twr=ap["frequencies"]["Tower"], app=ap["frequencies"]["Approach"],
-        aircraft=doc["aircraft_type"], callsign=doc["callsign"], callsign_phon=doc["callsign_phonetic"],
-        objectives=", ".join(o["id"] for o in doc["objectives"]),
-        transcript=t_lines, pilot=req.message, mode=doc["mode"],
-        scenario_name=s["name"], current_facility=doc["active_facility"],
-        flow=s["flow"].format(airport_name=ap["name"], runway=ap["runway"],
-                              gnd=ap["frequencies"]["Ground"], twr=ap["frequencies"]["Tower"]),
-    )
+    position = req.position or "unknown"
+    if s.get("ctaf"):
+        user = CTAF_SYSTEM.format(
+            airport_name=ap["name"], icao=ap["icao"], ctaf=ap["frequencies"]["CTAF"], runway=ap["runway"],
+            pattern_alt=ap["pattern_alt_ft"], weather=ap["weather"], aircraft=doc["aircraft_type"],
+            callsign=doc["callsign"], callsign_phon=doc["callsign_phonetic"], position=position,
+            atc_name=ap["atc_name"], objectives=", ".join(o["id"] for o in doc["objectives"]),
+            obj_status=", ".join(f"{o['id']}={o['status']}" for o in doc["objectives"]),
+            transcript=t_lines, pilot=req.message, mode=doc["mode"], facility=doc["active_facility"],
+        )
+    else:
+        f = ap["frequencies"]
+        user = DIRECTOR_SYSTEM.format(
+            airport_name=ap["atc_name"], icao=ap["icao"], airspace=ap["class"], runway=ap["runway"],
+            pattern_alt=ap["pattern_alt_ft"], weather=ap["weather"], atis=ap["atis_letter"],
+            freqs=", ".join(f"{ap['atc_name']} {k} {v}" for k, v in f.items()),
+            aircraft=doc["aircraft_type"], callsign=doc["callsign"], callsign_phon=doc["callsign_phonetic"],
+            objectives=", ".join(o["id"] for o in doc["objectives"]),
+            transcript=t_lines, pilot=req.message, mode=doc["mode"], position=position,
+            scenario_name=s["name"], current_facility=doc["active_facility"],
+            flow=s["flow"].format(atc=ap["atc_name"], runway=ap["runway"], taxi=s.get("taxi", ""),
+                                  gnd=f.get("Ground", ""), twr=f.get("Tower", "")),
+        )
     result = await _llm_json(JSON_SYS, user) or {}
 
-    atc_text = (result.get("atc") or "").strip()
+    atc_text = "" if s.get("ctaf") else (result.get("atc") or "").strip()
     # The responder is always the controller the pilot is tuned to (keeps name/frequency in sync)
     facility = doc["active_facility"]
     instructor = (result.get("instructor") or "").strip()
     session_complete = bool(result.get("session_complete"))
 
-    # Merge objective statuses
+    # Ground never issues takeoff clearances: replace with the proper hand-off to Tower
+    ground_overreach = "ground" in facility.lower() and "takeoff" in atc_text.lower() and "Tower" in ap["frequencies"]
+    if ground_overreach:
+        twr = ap["frequencies"]["Tower"]
+        twr_sp = " ".join(_PHON.get(c, "point") if c != "." else "point" for c in twr.rstrip("0") or twr)
+        atc_text = f"{doc['aircraft_type'].split()[0]} {doc['callsign_phonetic']}, readback correct, contact {ap['atc_name']} Tower on {twr_sp}."
+        session_complete = False
+
+    # Merge objective statuses (an objective already done stays done)
     objs = doc["objectives"]
     status_map = {}
     for u in (result.get("objectives") or []):
         if isinstance(u, dict) and u.get("id"):
             status_map[u["id"]] = u.get("status")
+    if ground_overreach:
+        status_map.pop("takeoff", None)
+        status_map.pop("tower_contact", None)
     valid = {"pending", "active", "done", "needs_correction"}
     for o in objs:
         ns = status_map.get(o["id"])
-        if ns in valid:
+        if ns in valid and not (o["status"] == "done" and ns != "done"):
             o["status"] = ns
+    if not any(o["status"] in ("active", "needs_correction") for o in objs):
+        nxt = next((o for o in objs if o["status"] == "pending"), None)
+        if nxt:
+            nxt["status"] = "active"
+    if s.get("ctaf"):
+        session_complete = any(o["id"] == "ctaf_clear" and o["status"] == "done" for o in objs)
 
     # Append to transcript
     transcript.append({"role": "pilot", "text": req.message, "ts": datetime.utcnow().isoformat(), "is_text": req.is_text, "freq": tuned})
@@ -684,10 +624,12 @@ async def transmit(session_id: str, req: TransmitReq):
     if instructor:
         transcript.append({"role": "instructor", "text": instructor, "ts": datetime.utcnow().isoformat()})
 
-    audio = synth_speech(atc_text, facility, doc.get("radio_realism", True)) if atc_text else None
+    audio, ms = (None, 0)
+    if atc_text and voice_enabled():
+        audio, ms = await run_in_threadpool(atc_radio.speak, atc_text, facility, "atc", doc.get("radio_realism", True))
 
     # Controller handoff ("contact tower on 119.3") moves the expected frequency for the next call
-    handoff = _detect_handoff(atc_text, ap)
+    handoff = None if s.get("ctaf") else _detect_handoff(atc_text, ap)
     next_facility, next_freq = handoff if handoff else (facility, doc["active_frequency"])
 
     await _db.atc_sessions_v2.update_one(
@@ -702,6 +644,7 @@ async def transmit(session_id: str, req: TransmitReq):
     return {
         "no_response": False,
         "atc": atc_text, "audio_base64": audio,
+        "duration_ms": ms or (atc_radio.estimate_ms([("atc", atc_text)]) if atc_text else 0),
         "facility": facility, "frequency": doc["active_frequency"],
         "handoff": {"facility": next_facility, "frequency": next_freq} if handoff else None,
         "instructor": instructor, "objectives": objs,

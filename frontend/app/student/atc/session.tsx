@@ -6,45 +6,25 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
+import { getPack, chartUri } from '../../../src/utils/atcPack';
+import { routeTimes, routeAt } from '../../../src/utils/atcRoute';
 
-const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD' };
+const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
 type Panel = 'map' | 'radio' | 'logs';
-
-function posAt(route: any[], t: number) {
-  const segs = Math.max(1, route.length - 1);
-  const f = Math.min(1, Math.max(0, t)) * segs;
-  const i = Math.min(Math.floor(f), segs - 1);
-  const local = f - i;
-  const a = route[i], b = route[i + 1] || route[i];
-  return {
-    x: a.x + (b.x - a.x) * local, y: a.y + (b.y - a.y) * local,
-    alt: Math.round((a.alt_ft ?? 0) + ((b.alt_ft ?? 0) - (a.alt_ft ?? 0)) * local),
-    hdg: a.hdg ?? 0,
-    spd: Math.round((a.spd_kt ?? 0) + ((b.spd_kt ?? 0) - (a.spd_kt ?? 0)) * local),
-  };
-}
-
-function geoAt(route: any[], t: number) {
-  const segs = Math.max(1, route.length - 1);
-  const f = Math.min(1, Math.max(0, t)) * segs;
-  const i = Math.min(Math.floor(f), segs - 1);
-  const local = f - i;
-  const a = route[i], b = route[i + 1] || route[i];
-  return {
-    lat: a.lat + (b.lat - a.lat) * local,
-    lon: a.lon + (b.lon - a.lon) * local,
-    alt: Math.round((a.alt_ft ?? 0) + ((b.alt_ft ?? 0) - (a.alt_ft ?? 0)) * local),
-    hdg: a.hdg ?? 0,
-    spd: Math.round((a.spd_kt ?? 0) + ((b.spd_kt ?? 0) - (a.spd_kt ?? 0)) * local),
-  };
-}
-
 const STATUS_COLOR: Record<string, string> = { pending: '#8A99AD', active: '#2196F3', done: '#4CAF50', needs_correction: '#FF9800' };
 const STATUS_ICON: Record<string, any> = { pending: 'ellipse-outline', active: 'radio-button-on', done: 'checkmark-circle', needs_correction: 'alert-circle' };
+// Seconds between ambient transmissions by experience level
+const TRAFFIC_GAP: Record<string, [number, number]> = { low: [40, 60], medium: [20, 30], high: [10, 15] };
+const HINT_AFTER_MS = 12000;
+
+const sameFreq = (a?: string, b?: string) => !!a && !!b && Math.abs(parseFloat(a) - parseFloat(b)) < 0.0005;
+const digitsOf = (f: string) => (f || '').replace(/\D/g, '').slice(0, 6);
+const fmtDigits = (d: string) => (d.length <= 3 ? d : `${d.slice(0, 3)}.${d.slice(3)}`);
+const rand = ([a, b]: [number, number]) => (a + Math.random() * (b - a)) * 1000;
 
 export default function Session() {
-  const { sessionId, scenarioId } = useLocalSearchParams<{ sessionId: string; scenarioId: string }>();
+  const { sessionId, scenarioId, icao } = useLocalSearchParams<{ sessionId: string; scenarioId: string; icao?: string }>();
   const isWeb = Platform.OS === 'web';
   const [session, setSession] = useState<any>(null);
   const [sc, setSc] = useState<any>(null);
@@ -52,9 +32,10 @@ export default function Session() {
   const [panel, setPanel] = useState<Panel>('map');
   const [objectives, setObjectives] = useState<any[]>([]);
   const [transcript, setTranscript] = useState<any[]>([]);
-  const [comActive, setComActive] = useState('127.250');
-  const [comStandby, setComStandby] = useState('118.300');
-  const [expectedFreq, setExpectedFreq] = useState('118.300');
+  const [chatter, setChatter] = useState<any[]>([]);
+  const [comActive, setComActive] = useState('');
+  const [stbyDigits, setStbyDigits] = useState('');
+  const [expectedFreq, setExpectedFreq] = useState('');
   const [expectedFacility, setExpectedFacility] = useState('');
   const [paused, setPaused] = useState(false);
   const [kbVisible, setKbVisible] = useState(false);
@@ -66,94 +47,193 @@ export default function Session() {
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [textMode, setTextMode] = useState(true);
   const [finishing, setFinishing] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [tSec, setTSec] = useState(0);
   const [timeScale, setTimeScale] = useState(1);
   const [trail, setTrail] = useState<{ lat: number; lon: number }[]>([]);
-  const [mapSize, setMapSize] = useState({ w: 300, h: 220 });
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [held, setHeld] = useState(false);
+  const [layers, setLayers] = useState<any[]>([]);
+  const [closeChart, setCloseChart] = useState<any>(null);
+  const [busy, setBusy] = useState<{ until: number; text: string; kind: 'atc' | 'traffic' } | null>(null);
+  const [warn, setWarn] = useState('');
+  const [atisText, setAtisText] = useState('');
+  const [cardMin, setCardMin] = useState(false);
+  const [hint, setHint] = useState(false);
+  const [showPhrase, setShowPhrase] = useState(false);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const playerRef = useRef<AudioPlayer | null>(null);
+  const atisPlayer = useRef<AudioPlayer | null>(null);
+  const atisCache = useRef<any>(null);
   const objRef = useRef<any[]>([]);
   objRef.current = objectives;
   const doneRef = useRef(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [held, setHeld] = useState(false);
+  const busyRef = useRef(busy); busyRef.current = busy;
+  const sendingRef = useRef(false); sendingRef.current = sending || transcribing;
+  const recRef = useRef(false); recRef.current = recording;
+  const freqRef = useRef(comActive); freqRef.current = comActive;
+  const lastAct = useRef(Date.now());
+  const cumRef = useRef<number[]>([0]);
 
-  // Session clock: runs independently of route holds, frozen while paused or after completion
+  // ---------- load
   useEffect(() => {
-    if (paused || !sc) return;
-    const id = setInterval(() => { if (!doneRef.current) setElapsedSec((t) => t + timeScale); }, 1000);
-    return () => clearInterval(id);
-  }, [paused, sc, timeScale]);
-
-  useEffect(() => {
-    Promise.all([
-      apiService.atcTrainerGetSession(sessionId!),
-      apiService.atcTrainerScenario(scenarioId!),
-    ]).then(([s, detail]) => {
-      setSession(s); setSc(detail);
-      setObjectives(s.objectives || []);
-      setTranscript(s.transcript || []);
-      setExpectedFreq(s.active_frequency); setExpectedFacility(s.active_facility);
-      setComActive(detail.frequencies?.ATIS || s.tuned_frequency || s.active_frequency);
-      setComStandby(s.active_frequency);
-      setXpdr(s.transponder || '1200');
-      setTextMode(!!s.text_mode || isWeb);
-      setVoiceEnabled(!!detail.voice_enabled);
-    }).catch(() => {}).finally(() => setLoading(false));
-    if (!isWeb) setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
-    return () => { try { playerRef.current?.remove(); } catch {} };
+    (async () => {
+      try {
+        const [s, detail] = await Promise.all([apiService.atcTrainerGetSession(sessionId!), apiService.atcTrainerScenario(scenarioId!)]);
+        setSession(s); setSc(detail);
+        cumRef.current = routeTimes(detail.geo_route || []);
+        setObjectives(s.objectives || []);
+        setTranscript(s.transcript || []);
+        setExpectedFreq(s.active_frequency); setExpectedFacility(s.active_facility);
+        setComActive(s.tuned_frequency);
+        setXpdr(s.transponder || '1200');
+        setTextMode(!!s.text_mode || isWeb);
+        setVoiceEnabled(!!detail.voice_enabled);
+        const pack = await getPack(icao || detail.airport_icao);
+        const uri = (c: any) => chartUri(detail.airport_icao, c, !!pack);
+        setLayers((detail.charts || []).filter((c: any) => c.bounds && c.kind !== 'approach' && c.kind !== 'airport_diagram')
+          .map((c: any) => ({ ...c, uri: uri(c) })));
+        if (detail.close_chart) setCloseChart({ uri: uri(detail.close_chart), label: detail.close_chart.label, minZoom: detail.close_chart.min_zoom ?? 14, approx: !!detail.close_chart.approx, bounds: detail.close_chart.bounds });
+      } catch { /* shown as empty */ }
+      setLoading(false);
+    })();
+    if (!isWeb) setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    return () => {
+      try { playerRef.current?.remove(); } catch {}
+      try { atisPlayer.current?.remove(); } catch {}
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
-  // Keyboard visibility (to offer a "hide keyboard" control)
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKbVisible(true));
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKbVisible(false));
     return () => { show.remove(); hide.remove(); };
   }, []);
 
-  // Aircraft animation (frozen while paused; pausing never touches evaluation)
+  // ---------- clock + aircraft movement (frozen while paused)
   useEffect(() => {
-    const route = sc?.geo_route || sc?.route;
-    if (!route || paused) return;
-    const total = (sc.est_minutes || 7) * 60;
+    if (paused || !sc) return;
+    const route = sc.geo_route || [];
     const id = setInterval(() => {
-      setProgress((prev) => {
-        // Hold points (e.g. stay at the ramp until taxi is read back)
-        // A hold is released when its objective is done, a later objective has started, or the flight is complete
+      if (!doneRef.current) setElapsedSec((t) => t + timeScale);
+      setTSec((prev) => {
+        const cum = cumRef.current;
         const objs = objRef.current;
+        // A hold is released when its objective is done, a later objective has started, or the flight is complete
         const hold = doneRef.current ? null : (sc.route_holds || []).find((h: any) => {
           const idx = objs.findIndex((o) => o.id === h.until);
           if (idx < 0 || objs[idx].status === 'done') return false;
           return !objs.slice(idx + 1).some((o) => o.status !== 'pending');
         });
-        const cap = hold ? hold.at : 1;
+        const cap = hold ? cum[Math.min(hold.idx, cum.length - 1)] : cum[cum.length - 1];
         setHeld(prev >= cap);
         if (prev >= cap) return prev;
-        const next = Math.min(cap, prev + timeScale / total);
-        if (sc?.geo_route) {
-          const g = geoAt(sc.geo_route, next);
-          setTrail((tr) => {
-            const nt = [...tr, { lat: g.lat, lon: g.lon }];
-            return nt.length > 40 ? nt.slice(nt.length - 40) : nt;
-          });
-        }
+        const next = Math.min(cap, prev + timeScale);
+        const g = routeAt(route, cum, next);
+        setTrail((tr) => { const nt = [...tr, { lat: g.lat, lon: g.lon }]; return nt.length > 60 ? nt.slice(nt.length - 60) : nt; });
         return next;
       });
     }, 1000);
     return () => clearInterval(id);
   }, [sc, timeScale, paused]);
 
-  const playAudio = useCallback((b64: string | null) => {
+  // ---------- audio helpers
+  const markBusy = useCallback((ms: number, text: string, kind: 'atc' | 'traffic') => {
+    const until = Date.now() + Math.max(1500, ms);
+    setBusy({ until, text, kind });
+    setTimeout(() => setBusy((b) => (b && b.until === until ? null : b)), Math.max(1500, ms) + 50);
+    lastAct.current = until;
+  }, []);
+
+  const playClip = useCallback((b64: string | null) => {
     if (!b64 || isWeb) return;
     try {
       playerRef.current?.remove();
       const p = createAudioPlayer({ uri: `data:audio/mp3;base64,${b64}` });
       playerRef.current = p;
       p.play();
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   }, [isWeb]);
 
+  const stopClip = () => { try { playerRef.current?.pause(); } catch {} };
+
+  // ---------- ATIS / ASOS loop while tuned
+  const wxKey = sc?.wx_key || 'ATIS';
+  const wxFreq = sc?.frequencies?.[wxKey];
+  const onWx = sameFreq(comActive, wxFreq);
+  useEffect(() => {
+    const stop = () => { try { atisPlayer.current?.remove(); } catch {} atisPlayer.current = null; };
+    if (!onWx || paused || !sessionId) { stop(); setAtisText(''); return; }
+    let alive = true;
+    (async () => {
+      try {
+        if (!atisCache.current) {
+          const r = await apiService.atcTrainerAtis(sessionId!);
+          atisCache.current = r;
+          if (r.objectives) setObjectives(r.objectives);
+        }
+        if (!alive || !sameFreq(freqRef.current, wxFreq)) return;
+        setAtisText(atisCache.current.text);
+        stopClip();
+        if (atisCache.current.audio_base64 && !isWeb) {
+          const p = createAudioPlayer({ uri: `data:audio/mp3;base64,${atisCache.current.audio_base64}` });
+          p.loop = true;
+          atisPlayer.current = p;
+          p.play();
+        }
+      } catch { /* ignore */ }
+    })();
+    return () => { alive = false; stop(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onWx, paused, sessionId]);
+
+  // ---------- ambient traffic on station frequencies
+  const level = session?.traffic_level || 'low';
+  const stationFreq = !!sc && !onWx && Object.entries(sc.frequencies || {}).some(([k, v]: any) => k !== wxKey && sameFreq(comActive, v));
+  useEffect(() => {
+    if (!stationFreq || paused || !sessionId) return;
+    let alive = true;
+    let timer: any;
+    const gap = TRAFFIC_GAP[level] || TRAFFIC_GAP.low;
+    const schedule = (ms: number) => { timer = setTimeout(fire, ms); };
+    const fire = async () => {
+      if (!alive) return;
+      const b = busyRef.current;
+      if (sendingRef.current || recRef.current || (b && b.until > Date.now())) { schedule(5000); return; }
+      const freq = freqRef.current;
+      try {
+        const r = await apiService.atcTrainerTraffic(sessionId!, freq, level === 'high' && Math.random() < 0.4);
+        const b2 = busyRef.current;
+        if (alive && r.lines?.length && sameFreq(freqRef.current, freq) && !sendingRef.current && !recRef.current && !(b2 && b2.until > Date.now())) {
+          playClip(r.audio_base64);
+          markBusy(r.duration_ms, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
+          setChatter((c) => [...c, ...r.lines.map((l: any) => ({ role: 'traffic', who: l.who, text: l.text, facility: r.facility }))].slice(-30));
+        }
+      } catch { /* ignore */ }
+      if (alive) schedule(rand(gap));
+    };
+    schedule(rand([gap[0] / 2, gap[0]]));
+    return () => { alive = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stationFreq, comActive, paused, sessionId, level]);
+
+  // ---------- inactivity suggestion (guided mode, pilot's turn)
+  const activeObj = objectives.find((o) => o.status === 'active' || o.status === 'needs_correction');
+  useEffect(() => { lastAct.current = Date.now(); setHint(false); setShowPhrase(false); }, [activeObj?.id, activeObj?.status]);
+  useEffect(() => {
+    if (session?.mode !== 'guided') return;
+    const id = setInterval(() => {
+      const b = busyRef.current;
+      const myTurn = !paused && !doneRef.current && !sendingRef.current && !recRef.current && !(b && b.until > Date.now())
+        && !!activeObj?.say;
+      if (!myTurn) { if (b && b.until > Date.now()) lastAct.current = Date.now(); setHint(false); return; }
+      if (Date.now() - lastAct.current > HINT_AFTER_MS) setHint(true);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [session?.mode, paused, activeObj?.say]);
+
+  // ---------- transmissions
   const promptFinishReady = () => {
     Alert.alert('Vuelo completado', 'Has completado los objetivos. ¿Ver tu evaluación?', [
       { text: 'Seguir', style: 'cancel' },
@@ -161,35 +241,49 @@ export default function Session() {
     ]);
   };
 
+  const frequencyBusy = () => {
+    const b = busyRef.current;
+    if (b && b.until > Date.now()) {
+      setWarn('Frecuencia ocupada — espera a que termine la transmisión');
+      setTimeout(() => setWarn(''), 2800);
+      return true;
+    }
+    return false;
+  };
+
   const transmit = async (text: string, isText: boolean) => {
     if (!text.trim()) return;
-    setSending(true);
+    if (frequencyBusy()) return;
+    setSending(true); setHint(false); setShowPhrase(false);
+    lastAct.current = Date.now();
     try {
-      const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText });
-      // optimistic transcript refresh
+      const g = routeAt(sc.geo_route || [], cumRef.current, tSec);
+      const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label });
       const s = await apiService.atcTrainerGetSession(sessionId!);
       setTranscript(s.transcript || []);
       setObjectives(r.objectives || s.objectives || []);
       setExpectedFreq(s.active_frequency); setExpectedFacility(s.active_facility);
-      if (r.no_response) {
-        if (isWeb || !voiceEnabled) { /* instructor hint already in transcript */ }
-      } else if (r.atc) {
-        playAudio(r.audio_base64);
+      if (!r.no_response && r.atc) {
+        playClip(r.audio_base64);
+        markBusy(r.duration_ms || 3000, r.atc, 'atc');
       }
       if (s.complete) { doneRef.current = true; promptFinishReady(); }
       setMessage('');
       Keyboard.dismiss();
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'No se pudo enviar la transmisión.');
     } finally {
       setSending(false);
+      lastAct.current = Math.max(lastAct.current, Date.now());
     }
   };
 
   const onPTT = async () => {
     if (textMode || isWeb || !voiceEnabled) return;
     if (!recording) {
+      if (frequencyBusy()) return;
       try {
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         await recorder.prepareToRecordAsync();
         recorder.record();
         setRecording(true);
@@ -198,6 +292,7 @@ export default function Session() {
       try {
         setRecording(false);
         await recorder.stop();
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         const uri = recorder.uri;
         if (!uri) return;
         setTranscribing(true);
@@ -211,17 +306,17 @@ export default function Session() {
     }
   };
 
-  const playAtis = async () => {
-    try {
-      const r = await apiService.atcTrainerAtis(sessionId!);
-      setObjectives(r.objectives || objectives);
-      if (r.audio_base64) playAudio(r.audio_base64);
-      else Alert.alert('ATIS', r.text);
-    } catch {}
+  const swapFreq = () => {
+    if (stbyDigits.length !== 6) {
+      setWarn('Escribe los 6 dígitos de la frecuencia en STANDBY');
+      setTimeout(() => setWarn(''), 2500);
+      return;
+    }
+    const prev = comActive;
+    setComActive(fmtDigits(stbyDigits));
+    setStbyDigits(digitsOf(prev));
+    apiService.atcTrainerTune(sessionId!, fmtDigits(stbyDigits)).catch(() => {});
   };
-
-  const swapFreq = () => { setComActive(comStandby); setComStandby(comActive); };
-  const autotune = () => setComStandby(expectedFreq);
 
   const doFinish = async () => {
     setFinishing(true);
@@ -250,37 +345,33 @@ export default function Session() {
 
   if (loading || !sc) return <SafeAreaView style={styles.container}><ActivityIndicator color={C.atc} style={{ marginTop: 60 }} /></SafeAreaView>;
 
-  const isGeo = sc.map_type === 'faa_charts' && Array.isArray(sc.geo_route) && sc.geo_route.length > 0;
-  const g = isGeo ? geoAt(sc.geo_route, progress) : null;
-  const p = posAt(sc.route || [{ x: 0.5, y: 0.5 }], progress);
-  const spd = held ? 0 : g ? g.spd : p.spd;
-  const alt = g ? g.alt : p.alt;
-  const hdg = g ? g.hdg : p.hdg;
-  const trafficLL = isGeo && sc.geo_traffic?.[0]?.path
-    ? [geoAt(sc.geo_traffic[0].path.map((q: any) => ({ ...q, alt_ft: 0, hdg: 0, spd_kt: 0 })), (progress * 1.3) % 1)]
+  const route = sc.geo_route || [];
+  const g = routeAt(route, cumRef.current, tSec);
+  const spd = held ? 0 : g.spd;
+  const trafficLL = sc.geo_traffic?.[0]?.path
+    ? (() => { const p = sc.geo_traffic[0].path.map((q: any) => ({ ...q, spd_kt: 90 })); const cum = routeTimes(p); return [routeAt(p, cum, (elapsedSec * 1.3) % (cum[cum.length - 1] || 1))]; })()
     : [];
-  const elapsed = elapsedSec;
-  const mmss = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
-  const freqOk = Math.abs(parseFloat(comActive) - parseFloat(expectedFreq)) < 0.0005;
+  const mmss = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
+  const atisStep = activeObj?.id === 'atis';
+  const targetFreq = atisStep ? wxFreq : expectedFreq;
+  const targetName = atisStep ? wxKey : expectedFacility;
+  const freqOk = sameFreq(comActive, targetFreq);
   const canVoice = !isWeb && voiceEnabled;
-  const closeChart = sc.close_chart ? {
-    uri: apiService.atcTrainerChartUrl(sc.close_chart.name),
-    label: sc.close_chart.label,
-    minZoom: sc.close_chart.min_zoom ?? 14,
-    approx: !!sc.close_chart.approx,
-    bounds: sc.close_chart.bounds,
-  } : null;
+  const isBusy = !!busy && busy.until > Date.now();
+  const guided = session?.mode === 'guided';
+  const stepIdx = Math.max(0, objectives.findIndex((o) => o.id === activeObj?.id));
   const switchPanel = (p: Panel) => { Keyboard.dismiss(); setPanel(p); };
   const toVoice = () => { Keyboard.dismiss(); setTextMode(false); };
   const toText = () => setTextMode(true);
+  const logs = [...transcript, ...chatter.map((c) => ({ ...c }))];
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       {/* Top bar */}
       <View style={styles.topBar}>
         <TouchableOpacity onPress={confirmExit} style={styles.iconBtn}><Ionicons name="close" size={22} color={C.text} /></TouchableOpacity>
-        <Text style={styles.topTitle} numberOfLines={1}>{session?.callsign} · {sc.name}</Text>
-        <TouchableOpacity testID="atc-pause-btn" onPress={() => setPaused((v) => !v)} style={[styles.pauseBtn, paused && styles.pauseBtnOn]}
+        <Text style={styles.topTitle} numberOfLines={1}>{session?.callsign} · {sc.airport_icao}</Text>
+        <TouchableOpacity testID="atc-pause-btn" onPress={() => { setPaused((v) => !v); if (!paused) stopClip(); }} style={[styles.pauseBtn, paused && styles.pauseBtnOn]}
           accessibilityLabel={paused ? 'Reanudar' : 'Pausa'}>
           <Ionicons name={paused ? 'play' : 'pause'} size={16} color="#fff" />
           <Text style={styles.pauseText}>{paused ? 'Reanudar' : 'Pausa'}</Text>
@@ -297,88 +388,107 @@ export default function Session() {
           <Text style={styles.hudLabel}>T ·{timeScale}x</Text><Text testID="atc-hud-time" style={[styles.hudValue, paused && { color: C.instr }]}>{paused ? 'PAUSA' : mmss}</Text>
         </TouchableOpacity>
         <Hud label="GS" value={`${spd}`} />
-        <Hud label="ALT" value={`${alt}`} />
-        <Hud label="HDG" value={`${String(hdg).padStart(3, '0')}°`} />
-        <Hud label="FREQ" value={comActive} />
+        <Hud label="ALT" value={`${g.alt}`} />
+        <Hud label="HDG" value={`${String(g.hdg).padStart(3, '0')}°`} />
+        <View style={styles.hudItem}>
+          <Text style={[styles.hudLabel, isBusy && { color: C.red }]}>{isBusy ? 'OCUPADA' : 'FREQ'}</Text>
+          <Text testID="atc-hud-freq" style={[styles.hudValue, isBusy && { color: C.red }]}>{comActive}</Text>
+        </View>
       </View>
 
+      {/* Step-by-step instruction card (guided) */}
+      {guided && activeObj && (cardMin ? (
+        <TouchableOpacity testID="atc-step-open" style={styles.stepPill} onPress={() => setCardMin(false)}>
+          <Ionicons name="list" size={14} color={C.atc} />
+          <Text style={styles.stepPillText}>Paso {stepIdx + 1}/{objectives.length} · ver instrucción</Text>
+        </TouchableOpacity>
+      ) : (
+        <View testID="atc-step-card" style={styles.stepCard}>
+          <View style={styles.stepNum}><Text style={styles.stepNumText}>{stepIdx + 1}</Text></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.stepTitle} numberOfLines={1}>{activeObj.title}{activeObj.status === 'needs_correction' ? ' · corrige' : ''}</Text>
+            <Text testID="atc-step-text" style={styles.stepText} numberOfLines={3}>{activeObj.instruction || activeObj.detail}</Text>
+          </View>
+          <TouchableOpacity testID="atc-step-min" style={styles.stepMin} onPress={() => setCardMin(true)} accessibilityLabel="Minimizar instrucción">
+            <Ionicons name="chevron-up" size={18} color={C.dim} />
+          </TouchableOpacity>
+        </View>
+      ))}
+
       <View style={{ flex: 1 }}>
-        {/* Geo map stays mounted (hidden) on other tabs so zoom/pan are preserved */}
-        {(panel === 'map' || isGeo) && (
-          isGeo ? (
-            <View style={[styles.mapWrap, panel !== 'map' && { display: 'none' }]}>
-              <ChartMap
-                aircraft={{ lat: g!.lat, lon: g!.lon, hdg: g!.hdg }}
-                traffic={trafficLL}
-                runways={sc.runways || []}
-                trail={trail}
-                initialCenter={{ lat: g!.lat, lon: g!.lon }}
-                initialZoom={sc.initial_zoom ?? 12}
-                closeChart={closeChart}
-              />
-              {/* Flight strip */}
-              <View style={styles.flightStrip}>
-                <Text style={styles.stripAirport}>{sc.airport?.icao}</Text>
-                <View>
-                  <Text style={styles.stripOp}>{sc.operation}</Text>
-                  <Text style={styles.stripMeta}>ATIS {sc.atis_letter} · RWY {sc.airport?.runway}</Text>
-                </View>
-              </View>
-            </View>
-          ) : (
-          <View style={styles.mapWrap} onLayout={(e) => setMapSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-            <View style={styles.trainingTag}><Text style={styles.trainingTagText}>ENTRENAMIENTO — {sc.airport?.icao}</Text></View>
-            <View style={[styles.runway, { left: mapSize.w * 0.22, top: mapSize.h * 0.60, width: mapSize.w * 0.30 }]} />
-            <Text style={[styles.rwLabel, { left: mapSize.w * 0.22, top: mapSize.h * 0.60 + 10 }]}>RWY {sc.airport?.runway}</Text>
-            {(sc.route || []).map((w: any, i: number) => (
-              <View key={i} style={[styles.wp, { left: mapSize.w * w.x - 3, top: mapSize.h * w.y - 3 }]} />
-            ))}
-            <View style={[styles.ownAc, { left: mapSize.w * p.x - 10, top: mapSize.h * p.y - 10 }]}>
-              <Ionicons name="navigate" size={20} color={C.pilot} style={{ transform: [{ rotate: `${(p.hdg || 0) - 45}deg` }] }} />
+        {/* Map stays mounted (hidden) on other tabs so zoom/pan are preserved */}
+        <View style={[styles.mapWrap, panel !== 'map' && { display: 'none' }]}>
+          <ChartMap
+            layers={layers}
+            aircraft={{ lat: g.lat, lon: g.lon, hdg: g.hdg }}
+            traffic={trafficLL}
+            runways={sc.runways || []}
+            trail={trail}
+            initialCenter={{ lat: g.lat, lon: g.lon }}
+            initialZoom={sc.initial_zoom ?? 12}
+            closeChart={closeChart}
+          />
+          <View style={styles.flightStrip}>
+            <Text style={styles.stripAirport}>{sc.airport?.icao}</Text>
+            <View>
+              <Text style={styles.stripOp}>{g.label || sc.operation}</Text>
+              <Text style={styles.stripMeta}>{sc.atis_letter ? `ATIS ${sc.atis_letter} · ` : ''}RWY {sc.airport?.runway}</Text>
             </View>
           </View>
-          )
+        </View>
+        {hint && (
+          <View testID="atc-idle-hint" style={styles.hintBox}>
+            <View style={styles.hintRow}>
+              <Ionicons name="chatbubble-ellipses" size={18} color={C.instr} />
+              <Text style={styles.hintTitle}>Te sugerimos comunicar</Text>
+              <TouchableOpacity testID="atc-hint-close" onPress={() => { setHint(false); lastAct.current = Date.now(); }} style={styles.hintClose} accessibilityLabel="Cerrar sugerencia">
+                <Ionicons name="close" size={18} color={C.dim} />
+              </TouchableOpacity>
+            </View>
+            {showPhrase ? (
+              <Text testID="atc-idle-phrase" style={styles.hintPhrase}>“{activeObj?.say}”</Text>
+            ) : (
+              <TouchableOpacity testID="atc-show-phrase" style={styles.hintBtn} onPress={() => setShowPhrase(true)}>
+                <Text style={styles.hintBtnText}>Mostrar qué debo decir</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         )}
 
         {panel === 'radio' && (
           <ScrollView contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-            {/* COM radio */}
             <View style={styles.radioPanel}>
               <Text style={styles.panelLabel}>COM1</Text>
               <View style={styles.freqRow}>
-                <View style={styles.freqBox}>
-                  <Text style={styles.freqTag}>ACTIVA</Text>
-                  <Text style={[styles.freqVal, { color: freqOk ? C.green : C.atc }]}>{comActive}</Text>
+                <View style={[styles.freqBox, isBusy && { borderWidth: 1, borderColor: C.red }]}>
+                  <Text style={[styles.freqTag, isBusy && { color: C.red }]}>{isBusy ? 'ACTIVA · OCUPADA' : 'ACTIVA'}</Text>
+                  <Text testID="atc-com-active" style={[styles.freqVal, { color: freqOk ? C.green : C.atc }]}>{comActive}</Text>
                 </View>
-                <TouchableOpacity testID="atc-swap-btn" style={styles.swapBtn} onPress={swapFreq}><Ionicons name="swap-horizontal" size={22} color={C.text} /></TouchableOpacity>
+                <TouchableOpacity testID="atc-swap-btn" style={styles.swapBtn} onPress={swapFreq} accessibilityLabel="Intercambiar frecuencias"><Ionicons name="swap-horizontal" size={22} color={C.text} /></TouchableOpacity>
                 <View style={styles.freqBox}>
                   <Text style={styles.freqTag}>STANDBY</Text>
-                  <Text style={[styles.freqVal, { color: C.dim }]}>{comStandby}</Text>
+                  <Text testID="atc-com-standby" style={[styles.freqVal, { color: C.dim }]}>{fmtDigits(stbyDigits.padEnd(6, '_'))}</Text>
                 </View>
               </View>
               <View style={styles.expectRow}>
                 <Ionicons name={freqOk ? 'checkmark-circle' : 'alert-circle'} size={14} color={freqOk ? C.green : C.instr} />
                 <Text style={[styles.expectText, { color: freqOk ? C.green : C.instr }]}>
-                  {freqOk ? `Sintonizado: ${expectedFacility}` : `${expectedFacility} está en ${expectedFreq}`}
+                  {freqOk ? `Sintonizado: ${targetName}` : `${targetName} está en ${targetFreq}`}
                 </Text>
               </View>
-              {/* keypad to edit standby */}
-              <Keypad value={comStandby} onChange={setComStandby} />
-              <TouchableOpacity testID="atc-autotune-btn" style={styles.autotuneBtn} onPress={autotune}>
-                <Ionicons name="flash" size={16} color="#fff" />
-                <Text style={styles.autotuneText}>Autotune standby ({expectedFreq})</Text>
-              </TouchableOpacity>
-              <TouchableOpacity testID="atc-atis-btn" style={styles.atisBtn} onPress={playAtis}>
-                <Ionicons name="volume-high" size={16} color={C.atc} />
-                <Text style={styles.atisText}>ATIS ({sc.frequencies?.ATIS}) — escuchar / repetir</Text>
-              </TouchableOpacity>
+              <FreqKeypad digits={stbyDigits} onChange={setStbyDigits} />
+              {guided && (
+                <TouchableOpacity testID="atc-autotune-btn" style={styles.autotuneBtn} onPress={() => setStbyDigits(digitsOf(targetFreq))}>
+                  <Ionicons name="flash" size={16} color="#fff" />
+                  <Text style={styles.autotuneText}>Poner en standby ({targetFreq})</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
-            {/* Transponder */}
             <View style={styles.radioPanel}>
               <Text style={styles.panelLabel}>TRANSPONDEDOR</Text>
               <Text style={styles.xpdrVal}>{xpdr}</Text>
-              <Keypad value={xpdr} onChange={(v) => setXpdr(v.replace('.', '').slice(0, 4))} digitsOnly />
+              <Keypad value={xpdr} onChange={(v) => setXpdr(v.slice(0, 4))} />
               <View style={styles.xpdrBtns}>
                 <TouchableOpacity style={styles.xpdrBtn} onPress={() => { setXpdr('1200'); apiService.atcTrainerTransponder(sessionId!, '1200'); }}>
                   <Text style={styles.xpdrBtnText}>VFR 1200</Text>
@@ -401,11 +511,11 @@ export default function Session() {
               </View>
             ))}
             <Text style={[styles.panelLabel, { marginTop: 16 }]}>COMUNICACIONES</Text>
-            {transcript.length === 0 && <Text style={styles.emptyLog}>Aún no hay transmisiones. Obtén el ATIS y haz tu primera llamada.</Text>}
-            {transcript.map((m, i) => (
-              <View key={i} style={styles.logItem}>
-                <Text style={[styles.logRole, { color: m.role === 'pilot' ? C.pilot : m.role === 'atc' ? C.atc : C.instr }]}>
-                  {m.role === 'pilot' ? 'PILOTO' : m.role === 'atc' ? (m.facility || 'ATC') : 'INSTRUCTOR'}
+            {logs.length === 0 && <Text style={styles.emptyLog}>Aún no hay transmisiones. Sigue la instrucción del paso actual.</Text>}
+            {logs.map((m, i) => (
+              <View key={i} style={[styles.logItem, m.role === 'traffic' && { opacity: 0.75 }]}>
+                <Text style={[styles.logRole, { color: m.role === 'pilot' ? C.pilot : m.role === 'atc' ? C.atc : m.role === 'traffic' ? C.traffic : C.instr }]}>
+                  {m.role === 'pilot' ? 'PILOTO' : m.role === 'atc' ? (m.facility || 'ATC') : m.role === 'traffic' ? `TRÁFICO · ${m.who === 'atc' ? m.facility : 'otra aeronave'}` : 'INSTRUCTOR'}
                 </Text>
                 <Text style={styles.logText}>{m.text}</Text>
               </View>
@@ -413,6 +523,16 @@ export default function Session() {
           </ScrollView>
         )}
       </View>
+
+      {/* Radio caption: ATIS loop / busy frequency / warnings */}
+      {(warn || isBusy || (onWx && atisText)) ? (
+        <View testID="atc-radio-caption" style={[styles.caption, warn ? styles.captionWarn : isBusy ? styles.captionBusy : null]}>
+          <Ionicons name={warn ? 'hand-left' : isBusy ? 'radio' : 'repeat'} size={16} color={warn ? C.red : isBusy ? C.red : C.atc} />
+          <Text style={styles.captionText} numberOfLines={3}>
+            {warn ? warn : isBusy ? `Frecuencia ocupada · ${busy!.text}` : `${wxKey} en bucle · ${atisText}`}
+          </Text>
+        </View>
+      ) : null}
 
       {/* PTT / text input */}
       <View style={styles.inputBar}>
@@ -439,21 +559,17 @@ export default function Session() {
                 <Ionicons name="chevron-down" size={22} color={C.text} />
               </TouchableOpacity>
             )}
-            <TouchableOpacity testID="atc-send-btn" style={styles.sendBtn} onPress={() => transmit(message, true)} disabled={sending || !message.trim()}>
+            <TouchableOpacity testID="atc-send-btn" style={[styles.sendBtn, isBusy && { backgroundColor: '#5A3030' }]} onPress={() => transmit(message, true)} disabled={sending || !message.trim()}>
               {sending ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="send" size={20} color="#fff" />}
             </TouchableOpacity>
           </>
         ) : (
           <>
-            <TouchableOpacity
-              style={[styles.pttBtn, recording && styles.pttRec]}
-              onPress={onPTT}
-              disabled={sending || transcribing}
-            >
+            <TouchableOpacity testID="atc-ptt-btn" style={[styles.pttBtn, recording && styles.pttRec, isBusy && !recording && styles.pttBusy]} onPress={onPTT} disabled={sending || transcribing}>
               {transcribing || sending ? <ActivityIndicator color="#fff" /> : (
                 <>
                   <Ionicons name="mic" size={22} color="#fff" />
-                  <Text style={styles.pttText}>{recording ? 'Toca para ENVIAR' : 'Toca para HABLAR'}</Text>
+                  <Text style={styles.pttText}>{recording ? 'Toca para ENVIAR' : isBusy ? 'Frecuencia ocupada' : 'Toca para HABLAR'}</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -465,7 +581,6 @@ export default function Session() {
       </View>
       </KeyboardAvoidingView>
 
-      {/* Bottom nav (hidden while typing so the field stays visible) */}
       {!kbVisible && (
       <View style={styles.nav}>
         <NavBtn icon="map" label="Mapa" active={panel === 'map'} onPress={() => switchPanel('map')} />
@@ -486,23 +601,34 @@ const NavBtn = ({ icon, label, active, onPress }: any) => (
     <Text style={[styles.navLabel, { color: active ? C.atc : C.dim }]}>{label}</Text>
   </TouchableOpacity>
 );
-const Keypad = ({ value, onChange, digitsOnly }: { value: string; onChange: (v: string) => void; digitsOnly?: boolean }) => {
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', digitsOnly ? '' : '.', '0', '⌫'];
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
+// COM keypad: 6 digits, the dot is automatic after the 3rd; a 7th digit starts a new frequency
+const FreqKeypad = ({ digits, onChange }: { digits: string; onChange: (v: string) => void }) => {
   const press = (k: string) => {
-    if (k === '') return;
-    if (k === '⌫') onChange(value.slice(0, -1));
-    else onChange((value + k));
+    if (k === '⌫') onChange(digits.slice(0, -1));
+    else if (k === 'C') onChange('');
+    else onChange(digits.length >= 6 ? k : digits + k);
   };
   return (
     <View style={styles.keypad}>
-      {keys.map((k, i) => (
-        <TouchableOpacity key={i} style={[styles.key, k === '' && { opacity: 0 }]} onPress={() => press(k)} disabled={k === ''}>
+      {KEYS.map((k) => (
+        <TouchableOpacity key={k} testID={`atc-key-${k === '⌫' ? 'del' : k}`} style={styles.key} onPress={() => press(k)}>
           <Text style={styles.keyText}>{k}</Text>
         </TouchableOpacity>
       ))}
     </View>
   );
 };
+const Keypad = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+  <View style={styles.keypad}>
+    {['1', '2', '3', '4', '5', '6', '7', '', '0', '⌫'].map((k, i) => (
+      <TouchableOpacity key={i} style={[styles.key, k === '' && { opacity: 0 }]} disabled={k === ''}
+        onPress={() => onChange(k === '⌫' ? value.slice(0, -1) : (value.length >= 4 ? k : value + k))}>
+        <Text style={styles.keyText}>{k}</Text>
+      </TouchableOpacity>
+    ))}
+  </View>
+);
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: C.bg },
@@ -518,29 +644,33 @@ const styles = StyleSheet.create({
   hudItem: { flex: 1, alignItems: 'center', paddingVertical: 8 },
   hudLabel: { color: C.dim, fontSize: 10, fontWeight: '700' },
   hudValue: { color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 },
+  stepCard: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 10, marginTop: 8, padding: 10, backgroundColor: 'rgba(33,150,243,0.1)', borderRadius: 10, borderWidth: 1, borderColor: 'rgba(33,150,243,0.4)' },
+  stepNum: { width: 26, height: 26, borderRadius: 13, backgroundColor: C.atc, alignItems: 'center', justifyContent: 'center' },
+  stepNumText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  stepTitle: { color: C.text, fontSize: 13, fontWeight: '700' },
+  stepText: { color: C.text, fontSize: 12, marginTop: 2, lineHeight: 16 },
+  stepMin: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  stepPill: { flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 6, marginHorizontal: 10, marginTop: 8, paddingHorizontal: 12, minHeight: 36, borderRadius: 18, backgroundColor: 'rgba(33,150,243,0.12)' },
+  stepPillText: { color: C.atc, fontSize: 12, fontWeight: '700' },
   mapWrap: { flex: 1, backgroundColor: '#070B10', margin: 10, borderRadius: 12, borderWidth: 1, borderColor: C.border, overflow: 'hidden' },
-  flightStrip: { position: 'absolute', bottom: 8, left: 8, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(10,14,20,0.85)', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderLeftWidth: 3, borderLeftColor: C.atc },
+  flightStrip: { position: 'absolute', bottom: 8, left: 8, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: 'rgba(10,14,20,0.85)', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderLeftWidth: 3, borderLeftColor: C.atc, maxWidth: '75%' },
   stripAirport: { color: C.pilot, fontSize: 18, fontWeight: '800' },
   stripOp: { color: C.text, fontSize: 13, fontWeight: '700' },
   stripMeta: { color: C.dim, fontSize: 11, marginTop: 1 },
-  trainingTag: { position: 'absolute', top: 8, left: 8, backgroundColor: 'rgba(255,152,0,0.15)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 5, zIndex: 5 },
-  trainingTagText: { color: C.instr, fontSize: 10, fontWeight: '700' },
-  runway: { position: 'absolute', height: 10, backgroundColor: '#3A4656', borderRadius: 2, transform: [{ rotate: '0deg' }] },
-  rwLabel: { position: 'absolute', color: C.dim, fontSize: 10, fontWeight: '600' },
-  wp: { position: 'absolute', width: 6, height: 6, borderRadius: 3, backgroundColor: '#2A3A4F' },
-  traffic: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: C.red, borderWidth: 1, borderColor: '#fff' },
-  ownAc: { position: 'absolute', width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
-  mapLegend: { position: 'absolute', bottom: 8, right: 8, gap: 4 },
-  legRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  legText: { color: C.dim, fontSize: 11 },
+  hintBox: { position: 'absolute', zIndex: 20, elevation: 20, top: 64, left: 12, right: 60, backgroundColor: 'rgba(10,14,20,0.95)', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: C.instr },
+  hintRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  hintTitle: { color: C.instr, fontWeight: '800', fontSize: 14, flex: 1 },
+  hintClose: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  hintBtn: { marginTop: 8, backgroundColor: C.instr, borderRadius: 8, paddingVertical: 10, alignItems: 'center' },
+  hintBtnText: { color: '#000', fontWeight: '700', fontSize: 13 },
+  hintPhrase: { color: C.text, fontSize: 14, marginTop: 8, lineHeight: 20, fontStyle: 'italic' },
   radioPanel: { backgroundColor: C.card, borderRadius: 12, padding: 14, marginBottom: 14, borderWidth: 1, borderColor: C.border },
   panelLabel: { color: C.atc, fontSize: 12, fontWeight: '700', letterSpacing: 0.5, marginBottom: 10 },
   freqRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   freqBox: { flex: 1, backgroundColor: '#070B10', borderRadius: 10, padding: 12, alignItems: 'center' },
   freqTag: { color: C.dim, fontSize: 10, fontWeight: '700' },
-  freqVal: { fontSize: 24, fontWeight: '800', marginTop: 4, letterSpacing: 1 },
-  swapBtn: { padding: 10, backgroundColor: '#1A2230', borderRadius: 10 },
+  freqVal: { fontSize: 22, fontWeight: '800', marginTop: 4, letterSpacing: 1 },
+  swapBtn: { padding: 12, backgroundColor: '#1A2230', borderRadius: 10 },
   expectRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
   expectText: { fontSize: 12, fontWeight: '600' },
   keypad: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 12, gap: 6 },
@@ -548,8 +678,6 @@ const styles = StyleSheet.create({
   keyText: { color: C.text, fontSize: 18, fontWeight: '700' },
   autotuneBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.atc, paddingVertical: 12, borderRadius: 10, marginTop: 12 },
   autotuneText: { color: '#fff', fontWeight: '700', fontSize: 13 },
-  atisBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 10, marginTop: 10, borderWidth: 1, borderColor: C.atc },
-  atisText: { color: C.atc, fontWeight: '600', fontSize: 13 },
   xpdrVal: { color: C.green, fontSize: 32, fontWeight: '800', textAlign: 'center', letterSpacing: 4 },
   xpdrBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
   xpdrBtn: { flex: 1, backgroundColor: '#1A2230', paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
@@ -560,11 +688,16 @@ const styles = StyleSheet.create({
   logItem: { backgroundColor: C.card, borderRadius: 10, padding: 10, marginTop: 8, borderWidth: 1, borderColor: C.border },
   logRole: { fontSize: 11, fontWeight: '700', marginBottom: 3 },
   logText: { color: C.text, fontSize: 14, lineHeight: 19 },
+  caption: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 10, marginBottom: 6, padding: 8, borderRadius: 8, backgroundColor: 'rgba(33,150,243,0.1)' },
+  captionBusy: { backgroundColor: 'rgba(244,67,54,0.12)' },
+  captionWarn: { backgroundColor: 'rgba(244,67,54,0.25)' },
+  captionText: { color: C.text, fontSize: 12, flex: 1, lineHeight: 16 },
   inputBar: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderTopWidth: 1, borderTopColor: C.border },
   msgInput: { flex: 1, backgroundColor: C.card, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10, color: C.text, fontSize: 15, maxHeight: 100, borderWidth: 1, borderColor: C.border },
   sendBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.pilot, alignItems: 'center', justifyContent: 'center' },
   pttBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: C.pilot, paddingVertical: 16, borderRadius: 12, minHeight: 56 },
   pttRec: { backgroundColor: C.red },
+  pttBusy: { backgroundColor: '#5A3030' },
   pttText: { color: '#fff', fontSize: 16, fontWeight: '700' },
   textToggle: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.border },
   nav: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.border, backgroundColor: C.card },

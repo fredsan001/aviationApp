@@ -1,0 +1,45 @@
+{
+  "summary": "ATC Trainer Phase 1 (3 airports) tested on backend and frontend (web, 390x844). Backend: 22/22 tests pass in the new file test_iteration18_atc_airports_phase1.py. That covers airports, packs, scenarios per airport, png/jpg charts, the random unused start frequency, ATIS/ASOS, ambient traffic incl. CTAF self-announce, the wrong-frequency rule, the KOSU Ground->readback->State Tower 118.800->takeoff->complete flow, the KVTA CTAF LLM evaluation (atc empty, instructor comment, ctaf_taxi done), a KVNY handoff regression check, and a smoke test of the classic /api/atc/*. The KOSU LLM flow is flaky: 1 of about 6 runs failed, and in that run State Ground issued 'State Tower ... cleared for takeoff' on 121.700 without a handoff. Frontend: login AEROREVIEW -> /student/atc airport cards (Con torre / No controlado, 'Vista web: cartas en línea') -> scenarios -> briefing Cartas (sectional, airport_diagram, aerial, approach) -> fullscreen viewer + close all work. In the session, these work: the step card minimize/open; the keypad (auto dot, 7th digit restarts, C, del, a swap with fewer than 6 digits shows a warning); the ATIS/ASOS loop caption on tune, which hides when tuning away; the step advancing; the 'Frecuencia ocupada' traffic, where sending is blocked with a warning and the text is kept; the idle hint after about 12s plus the model phrase; aircraft taxi on Alpha with the nose following travel and stopping at hold short 27L; and a KVTA CTAF announcement that advances the objective. One UI bug: the idle hint only renders inside the Map panel, so it is invisible on the Radio and Logs tabs. No deprecated Expo packages found (expo-audio is used).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/atc/trainer/sessions/{id}/transmit (KOSU departure)", "issue": "LLM director occasionally answers as Tower while the active facility is State Ground (121.700): reply 'Cessna ..., State Tower, runway two seven left cleared for takeoff' to a 'holding short, ready for departure' call on Ground, with no handoff. The facility label stays 'State Ground'. Seen 1 of about 6 runs."},
+      {"endpoint": "POST /transmit", "issue": "ATC replies often omit the callsign ('Readback correct. Contact State Tower on one one eight point eight.') and sometimes repeat the clearance or say 'Proceed as requested' after the takeoff readback. Not standard phraseology for a phraseology trainer."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Idle hint", "issue": "atc-idle-hint is rendered inside the map wrapper (display:none when panel != 'map'). On the Radio or Logs tab the hint state turns true but nothing is visible. Users tuning on the Radio tab never see 'Te sugerimos comunicar'. Reference: /app/frontend/app/student/atc/session.tsx:420-455", "testID": "atc-idle-hint", "priority": "MEDIUM"},
+      {"component": "Idle timer", "issue": "Pressing keypad keys, swapping or typing in atc-msg-input does not reset lastAct, so the hint can pop up while the user is actively tuning or typing. Reference: session.tsx:221-234", "testID": "atc-idle-hint", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "ATC airport list", "issues": ["KVTA card title is cut off: 'Newark-Heath (Lic…'. Consider 2 lines or a shorter name."]},
+      {"screen": "ChartViewer", "issues": ["Title cut off for KVTA aerial: 'KVTA · Vista aérea (KVTA no tiene dia…'", "Pan is not clamped to image bounds, so the chart can be dragged off-screen"]},
+      {"screen": "Session Radio", "issues": ["'Poner en standby (121.700)' is still shown when the active COM is already 121.700"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration18_atc_airports_phase1.py", "/app/test_reports/pytest/pytest_iter18.xml"],
+  "action_items": [
+    "Render the idle hint (atc-idle-hint) outside the map wrapper, e.g. above the caption or input bar, so it shows on the Radio and Logs tabs too",
+    "Reset lastAct on keypad presses, swap and text input changes",
+    "Make the director prompt stricter and/or add a backend guard so Ground never issues takeoff or landing clearances (if active_facility is Ground and the reply contains 'cleared for takeoff', re-prompt or replace it with 'contact Tower on X')",
+    "Prompt: ATC replies must always start with the abbreviated callsign",
+    "atcPack.downloadPack: an interrupted download leaves a partial file that is skipped later (exists check). Download to a .tmp file and rename, or check size against c.bytes. Also compare the manifest version ('2612') so packs refresh when charts change",
+    "Update stale regression tests test_iteration14 and test_iteration16 (they still expect 1 or 4 scenarios, voice disabled and a 7-point KVNY route)"
+  ],
+  "critical_code_review_comments": [
+    "session.tsx is 707 lines (over 700). Extract FreqKeypad, IdleHint and the traffic/ATIS hooks into separate modules",
+    "atcPack.ts: no integrity or version check of the saved pack (partial files, never refreshed)",
+    "get_traffic calls ElevenLabs TTS on every ambient poll with no caching. At level 'high' (10-15s gap) this means many TTS calls per session. Consider caching audio per script line like _ATIS_AUDIO",
+    "_ATIS_AUDIO is an in-process dict with no size limit (fine for now, since the number of airports is fixed)"
+  ],
+  "updated_files": ["/app/frontend/app/student/atc/session.tsx (added testID atc-hint-close to the hint close button)", "/app/backend/tests/test_iteration18_atc_airports_phase1.py (new)"],
+  "success_rate": {"backend": "100% (22/22 last run; KOSU LLM flow flaky about 1/6)", "frontend": "95% (all requested flows work; idle hint not visible outside the Map tab)"},
+  "seed_data_creation": "Only TEST sessions in atc_sessions_v2, deleted by id in the pytest teardown. UI-created sessions (about 5) for AEROREVIEW remain in atc_sessions_v2 (not finished, so no attempts).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "flaky_tests": [{"test": "TestFlows::test_kosu_departure_flow", "failure_rate": "about 1/6", "reason": "LLM readback acceptance / Ground issuing takeoff clearance"}],
+  "context_for_next_testing_agent": "Run: cd /app/backend; export EXPO_BACKEND_URL=<EXPO_PUBLIC_BACKEND_URL>; export MONGO_URL/DB_NAME from .env; pytest tests/test_iteration18_atc_airports_phase1.py. UI: access-code-input + student-login-button (AEROREVIEW) -> /student/atc -> atc-airport-KOSU -> atc-scenario-kosu_departure -> atc-start-btn. The session starts on a random COM, so use atc-nav-radio and atc-key-N + atc-swap-btn (KOSU ATIS 121350, Ground 121700, Tower 118800; KVTA ASOS 121125, CTAF 122700). The ATIS step has an empty 'say', so the idle hint appears only from step 2, after about 12s on the Map tab (atc-nav-mapa). AEROREVIEW traffic_level is low, so the first traffic arrives 20-40s after tuning Ground. atc-hud-time cycles 1x/4x/16x."
+}

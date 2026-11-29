@@ -1,0 +1,423 @@
+"""ATC Trainer airports + scenarios (Phase 1: KVNY, KOSU, KVTA).
+
+Frequencies are the real published FAA frequencies (Chart Supplement / airnav,
+cycle 2612).  Ground routes are read off the geo-referenced FAA airport diagrams
+(or aerial imagery for KVTA, which has no FAA diagram).  Training use only.
+"""
+import json
+import os
+
+CHART_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "atc_charts")
+with open(os.path.join(CHART_DIR, "charts.json")) as _f:
+    _TILE_CHARTS = json.load(_f)
+
+# Geo-referenced FAA airport diagrams
+KVNY_AD_BOUNDS = {"north": 34.224735, "south": 34.190048, "west": -118.503895, "east": -118.476660}
+KVNY_APP_BOUNDS = {"north": 34.330, "south": 34.090, "west": -118.700, "east": -118.280}  # approx only
+# KOSU AD: fitted to the 40°05'N / 83°05'W / 83°04'W graticule printed on the diagram
+KOSU_AD_BOUNDS = {"north": 40.095558, "south": 40.063779, "west": -83.086991, "east": -83.059899}
+
+
+_W = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "niner", "L": "left", "R": "right", "C": "center"}
+
+
+def rwy_words(r: str) -> str:
+    return " ".join(_W.get(c, c) for c in r)
+
+
+def _pt(lat, lon, alt, hdg, spd, label=""):
+    return {"lat": round(lat, 6), "lon": round(lon, 6), "alt_ft": alt, "hdg": hdg, "spd_kt": spd, "label": label}
+
+
+# ---- helpers to convert pixel positions on our reference crops to lat/lon ----
+def _kvny(x, y):  # 900px-wide crop of kvny_ad: lon -118.4985..-118.4880, lat 34.2200..34.2140
+    return 34.2200 - y / 619 * 0.006, -118.4985 + x / 900 * 0.0105
+
+
+def _kosu(x, y):  # 1000px-wide crop of kosu_ad (rows 30%..68%)
+    return 40.086027 - y * 2.0724e-5, -83.086991 + x * 2.7092e-5
+
+
+_SAT = _TILE_CHARTS["KVTA"]["sat"]
+
+
+def _kvta(x, y):  # 1100x700 downscale of kvta_sat.jpg
+    return (_SAT["north"] - y / 700 * (_SAT["north"] - _SAT["south"]),
+            _SAT["west"] + x / 1100 * (_SAT["east"] - _SAT["west"]))
+
+
+def _g(fn, x, y, alt, hdg, spd, label=""):
+    lat, lon = fn(x, y)
+    return _pt(lat, lon, alt, hdg, spd, label)
+
+
+# ---------------------------------------------------------------------------
+# Airports
+# ---------------------------------------------------------------------------
+def _charts(icao, extra):
+    k = icao.lower()
+    t = _TILE_CHARTS[icao]
+    layers = [
+        {"name": f"{k}_sec_wide", "file": f"{k}_sec_wide.jpg", "kind": "sectional", "label": "Seccional", "bounds": t["sec_wide"], "min_zoom": 8, "max_zoom": 10.5},
+        {"name": f"{k}_sec_detail", "file": f"{k}_sec_detail.jpg", "kind": "sectional", "label": "Seccional (detalle)", "bounds": t["sec_detail"], "min_zoom": 10.5, "max_zoom": 99},
+    ]
+    if "tac" in t:
+        layers.append({"name": f"{k}_tac", "file": f"{k}_tac.jpg", "kind": "tac", "label": "Carta de área terminal (TAC)", "bounds": t["tac"], "min_zoom": 11.5, "max_zoom": 99})
+    if "sat" in t:
+        layers.append({"name": f"{k}_sat", "file": f"{k}_sat.jpg", "kind": "aerial", "label": "Vista aérea (KVTA no tiene diagrama FAA)", "bounds": t["sat"], "min_zoom": 14, "max_zoom": 99})
+    return layers + extra
+
+
+AIRPORTS = {
+    "KVNY": {
+        "icao": "KVNY", "name": "Van Nuys", "atc_name": "Van Nuys", "city": "Los Ángeles, CA",
+        "class": "D", "towered": True, "runway": "16L", "pattern_alt_ft": 1800, "field_elev_ft": 802,
+        "atis_letter": "Bravo", "atis_time": "one eight five three zulu",
+        "weather": "Wind 160 at 7, visibility 10, few clouds 4000, temperature 22, dew point 11, altimeter 29.95",
+        "wx_spoken": "Wind one six zero at seven. Visibility one zero. Few clouds at four thousand. Temperature two two, dew point one one. Altimeter two niner niner five",
+        "frequencies": {"ATIS": "118.450", "Ground": "121.700", "Tower": "119.300", "Approach": "134.200"},
+        "center": {"lat": 34.2098, "lon": -118.4898},
+        "runways": [],
+        "charts": _charts("KVNY", [
+            {"name": "kvny_ad", "file": "kvny_ad.png", "kind": "airport_diagram", "label": "Diagrama de aeropuerto FAA", "bounds": KVNY_AD_BOUNDS, "min_zoom": 14, "max_zoom": 99},
+            {"name": "kvny_ils16r", "file": "kvny_ils16r.png", "kind": "approach", "label": "Aproximación FAA ILS 16R", "bounds": KVNY_APP_BOUNDS, "approx": True},
+        ]),
+    },
+    "KOSU": {
+        "icao": "KOSU", "name": "Ohio State University", "atc_name": "State", "city": "Columbus, OH",
+        "class": "D", "towered": True, "runway": "27L", "pattern_alt_ft": 1900, "field_elev_ft": 906,
+        "atis_letter": "Delta", "atis_time": "one five five three zulu",
+        "weather": "Wind 270 at 8, visibility 10, scattered 4500, temperature 14, dew point 6, altimeter 30.02",
+        "wx_spoken": "Wind two seven zero at eight. Visibility one zero. Four thousand five hundred scattered. Temperature one four, dew point six. Altimeter three zero zero two",
+        "frequencies": {"ATIS": "121.350", "Ground": "121.700", "Tower": "118.800", "Approach": "125.950"},
+        "center": {"lat": 40.0795, "lon": -83.0732},
+        "runways": [],
+        "charts": _charts("KOSU", [
+            {"name": "kosu_ad", "file": "kosu_ad.png", "kind": "airport_diagram", "label": "Diagrama de aeropuerto FAA", "bounds": KOSU_AD_BOUNDS, "min_zoom": 14, "max_zoom": 99, "approx": True},
+            {"name": "kosu_rnav27l", "file": "kosu_rnav27l.png", "kind": "approach", "label": "Aproximación FAA RNAV (GPS) 27L"},
+        ]),
+    },
+    "KVTA": {
+        "icao": "KVTA", "name": "Newark-Heath (Licking County Rgnl)", "atc_name": "Licking County", "city": "Newark / Heath, OH",
+        "class": "G/E", "towered": False, "runway": "27", "pattern_alt_ft": 1900, "field_elev_ft": 884,
+        "atis_letter": "", "atis_time": "one six five five zulu",
+        "weather": "Wind 270 at 6, visibility 10, sky clear, temperature 15, dew point 5, altimeter 30.01",
+        "wx_spoken": "Wind two seven zero at six. Visibility one zero. Sky clear. Temperature one five, dew point five. Altimeter three zero zero one",
+        "frequencies": {"ASOS": "121.125", "CTAF": "122.700", "Approach": "125.950"},
+        "center": {"lat": 40.0247, "lon": -82.4618},
+        "runways": [],
+        "charts": _charts("KVTA", [
+            {"name": "kvta_rnav27", "file": "kvta_rnav27.png", "kind": "approach", "label": "Aproximación FAA RNAV (GPS) 27"},
+        ]),
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+VNY_GROUND_ROUTE = [
+    _g(_kvny, 180, 333, 802, 90, 0, "Rampa"),
+    _g(_kvny, 500, 338, 802, 90, 10, "Rodaje por A3"),
+    _g(_kvny, 540, 300, 802, 0, 10, "Calle de rodaje Alpha"),
+    _g(_kvny, 540, 140, 802, 0, 10, "Alpha norte"),
+    _g(_kvny, 575, 118, 802, 90, 8, "Rodaje por Charlie (cruce 16R)"),
+    _g(_kvny, 700, 118, 802, 90, 0, "Punto de espera 16L"),
+    _g(_kvny, 748, 128, 802, 164, 0, "Alineado 16L"),
+    _pt(34.213323, -118.489272, 802, 164, 55, "Carrera de despegue"),
+    _pt(34.208281, -118.489017, 950, 164, 70, "Rotación"),
+    _pt(34.196000, -118.488500, 1600, 164, 85, "Ascenso inicial"),
+]
+VNY_ARRIVAL_ROUTE = [
+    _pt(34.2150, -118.3000, 2500, 270, 110, "10 mi Este"),
+    _pt(34.2150, -118.4300, 1800, 270, 100, "Entrada circuito"),
+    _pt(34.2080, -118.4820, 1800, 340, 95, "Viento en cola izq"),
+    _pt(34.2320, -118.4810, 1600, 340, 90, "Mitad viento en cola"),
+    _pt(34.2360, -118.4900, 1300, 250, 85, "Base"),
+    _pt(34.2286, -118.4954, 1000, 160, 75, "Final 16L"),
+    _pt(34.2140, -118.4930, 802, 160, 65, "Toma 16L"),
+]
+VNY_TRAFFIC = [{"id": "traffic1", "label": "Tráfico (Cessna)", "path": [
+    {"lat": 34.2000, "lon": -118.5200}, {"lat": 34.2150, "lon": -118.5000},
+    {"lat": 34.2300, "lon": -118.4850}, {"lat": 34.2450, "lon": -118.4700}]}]
+
+OSU_GROUND_ROUTE = [
+    _g(_kosu, 400, 520, 906, 0, 0, "Rampa FBO"),
+    _g(_kosu, 420, 484, 906, 20, 10, "Calle de rodaje Alpha"),
+    _g(_kosu, 650, 472, 906, 87, 12, "Alpha este"),
+    _g(_kosu, 790, 466, 906, 87, 12, "Alpha"),
+    _g(_kosu, 842, 438, 906, 45, 8, "Alpha final"),
+    _g(_kosu, 850, 420, 906, 0, 0, "Punto de espera 27L"),
+    _g(_kosu, 860, 398, 906, 267, 0, "Alineado 27L"),
+    _g(_kosu, 600, 409, 906, 267, 55, "Carrera de despegue"),
+    _g(_kosu, 420, 417, 1050, 267, 70, "Rotación"),
+    _g(_kosu, -300, 448, 1700, 267, 85, "Ascenso inicial"),
+]
+OSU_ARRIVAL_ROUTE = [
+    _pt(39.9800, -83.2000, 2500, 45, 110, "10 mi Suroeste"),
+    _pt(40.0500, -83.1050, 1900, 45, 100, "Entrada 45° al circuito"),
+    _pt(40.0620, -83.0900, 1900, 90, 95, "Viento en cola izq 27L"),
+    _pt(40.0620, -83.0720, 1900, 90, 90, "Mitad viento en cola"),
+    _pt(40.0620, -83.0450, 1600, 0, 85, "Base"),
+    _pt(40.0779, -83.0450, 1300, 270, 75, "Final 27L"),
+    _pt(40.0778, -83.0634, 906, 270, 65, "Toma 27L"),
+]
+
+VTA_PATTERN_ROUTE = [
+    _g(_kvta, 480, 392, 884, 0, 0, "Rampa"),
+    _g(_kvta, 505, 378, 884, 60, 10, "Calle de rodaje paralela"),
+    _g(_kvta, 700, 368, 884, 87, 12, "Rodaje al este"),
+    _g(_kvta, 835, 358, 884, 87, 10, "Rodaje"),
+    _g(_kvta, 850, 342, 884, 0, 0, "Punto de espera 27"),
+    _pt(40.02495, -82.45400, 884, 267, 0, "Alineado 27"),
+    _pt(40.02465, -82.46200, 884, 267, 55, "Carrera de despegue"),
+    _pt(40.02445, -82.46700, 950, 267, 65, "Despegue"),
+    _pt(40.02400, -82.48000, 1400, 267, 75, "Ascenso inicial"),
+    _pt(40.02380, -82.48700, 1600, 180, 80, "Viento cruzado"),
+    _pt(40.01000, -82.48700, 1900, 90, 90, "Viento en cola"),
+    _pt(40.01000, -82.46200, 1900, 90, 90, "Mitad viento en cola"),
+    _pt(40.01000, -82.44200, 1600, 0, 85, "Base"),
+    _pt(40.02500, -82.44200, 1300, 270, 75, "Final 27"),
+    _pt(40.02497, -82.45350, 884, 267, 60, "Toma 27"),
+    _pt(40.02470, -82.46100, 884, 267, 15, "Carrera de aterrizaje"),
+    _g(_kvta, 510, 355, 884, 180, 8, "Pista libre"),
+    _g(_kvta, 505, 378, 884, 180, 8, "Rodaje a rampa"),
+    _g(_kvta, 480, 392, 884, 200, 0, "Rampa"),
+]
+
+# ---------------------------------------------------------------------------
+# Flows (director prompt)
+# ---------------------------------------------------------------------------
+ARRIVAL_FLOW = (
+    "1) Pilot obtains ATIS.\n"
+    "2) Pilot makes initial call to {atc} Tower ({twr}) with position, altitude, intentions and ATIS code.\n"
+    "3) Tower instructs to enter left downwind runway {runway}; pilot reads back.\n"
+    "4) Pilot reports midfield left downwind.\n"
+    "5) Tower clears to land runway {runway}; pilot reads back. (FINAL step)\n"
+    "The pilot starts about 10 miles out at 2500 ft. Only Tower is used in this exercise."
+)
+GROUND_FLOW = (
+    "1) Pilot obtains ATIS.\n"
+    "2) Pilot contacts {atc} Ground ({gnd}) from the ramp and requests taxi for a VFR departure.\n"
+    "3) Ground issues taxi to runway {runway} via {taxi}; pilot reads back the route, any runway crossing and the hold short.\n"
+    "4) Ground then hands off: 'contact {atc} Tower on {twr}'. The pilot calls Tower holding short, ready for departure.\n"
+    "5) Tower clears for takeoff runway {runway}; pilot reads back. (FINAL step)\n"
+    "The pilot starts parked at the ramp. Ground first, then Tower. While talking to Ground, speak as Ground."
+)
+
+def _obj(oid, title, detail, instruction, say):
+    return {"id": oid, "title": title, "detail": detail, "instruction": instruction, "say": say}
+
+
+def _atis_obj(wx_name, freq):
+    return _obj("atis", f"Obtener {wx_name}", f"Escucha el {wx_name} y anota la información vigente.",
+                f"Sintoniza el {wx_name} en {freq}: escribe la frecuencia en STANDBY y pulsa ⇄. Escucha la información.", "")
+
+
+def _departure_scenario(sid, ap, route, taxi_es, taxi_en, hold_idx):
+    f = ap["frequencies"]
+    a = ap["atc_name"]
+    rwy_sp = rwy_words(ap["runway"])
+    return {
+        "id": sid, "airport_icao": ap["icao"],
+        "name": "Rodaje y Despegue — Clase D",
+        "objective": "Pedir rodaje a Superficie, rodar a la pista, pasar a Torre y recibir autorización de despegue.",
+        "operation": "Rodaje / Salida VFR",
+        "environment": "Diurno, VMC (aeropuerto real — material de entrenamiento)",
+        "difficulty": "Básico", "est_minutes": 5, "playable": True,
+        "briefing": (
+            f"Estás estacionado en la rampa de {ap['name']} ({ap['icao']}). Primero escucha el ATIS ({f['ATIS']}), luego llama a "
+            f"Superficie ({a} Ground {f['Ground']}) y pide rodaje para una salida VFR. Lee de vuelta la ruta de rodaje "
+            f"({taxi_es}) y el 'hold short'. Cuando Superficie te pase a Torre, cambia a {f['Tower']}, avisa que estás listo "
+            f"y lee de vuelta la autorización de despegue de la pista {ap['runway']}. Cartas FAA reales — solo para entrenamiento."
+        ),
+        "geo_route": route, "geo_traffic": [], "map_type": "faa_charts", "initial_zoom": 15,
+        "route_holds": [{"until": "taxi_readback", "idx": 0}, {"until": "takeoff", "idx": hold_idx}],
+        "close_chart": f"{ap['icao'].lower()}_ad",
+        "flow": GROUND_FLOW, "taxi": taxi_en,
+        "critical": "taxi_readback, takeoff",
+        "objectives": [
+            _atis_obj("ATIS", f["ATIS"]),
+            _obj("taxi_request", "Pedir rodaje a Superficie", "Llama a Ground: matrícula, posición (rampa), salida VFR e información ATIS.",
+                 f"Cambia a {a} Ground en {f['Ground']} y pide rodaje para una salida VFR.",
+                 f"{a} Ground, {{acft}} {{cs}}, at the ramp with information {ap['atis_letter']}, request taxi for VFR departure."),
+            _obj("taxi_readback", "Lectura de rodaje", f"Lee de vuelta la pista, la ruta ({taxi_es}) y el 'hold short'.",
+                 "Lee de vuelta la autorización de rodaje completa: pista, ruta, cruces y 'hold short'.",
+                 f"Runway {rwy_sp}, taxi via {taxi_en}, {{acft}} {{cs}}."),
+            _obj("tower_contact", "Contactar a Torre", f"Cambia a {f['Tower']} y avisa a Torre que estás en espera, listo para salir.",
+                 f"Cambia a {a} Tower en {f['Tower']} y avisa que estás listo en el punto de espera.",
+                 f"{a} Tower, {{acft}} {{cs}}, holding short runway {rwy_sp}, ready for departure, VFR."),
+            _obj("takeoff", "Lectura de despegue", f"Lee de vuelta 'runway {rwy_sp}, cleared for takeoff'.",
+                 "Lee de vuelta la autorización de despegue.",
+                 f"Runway {rwy_sp}, cleared for takeoff, {{acft}} {{cs}}."),
+        ],
+        "expected": {"facility": f"{a} Ground", "frequency": f["Ground"]},
+    }
+
+
+def _arrival_scenario(sid, ap, route, start_pos_en, traffic, close_chart, zoom):
+    f = ap["frequencies"]
+    a = ap["atc_name"]
+    rwy_sp = rwy_words(ap["runway"])
+    return {
+        "id": sid, "airport_icao": ap["icao"],
+        "name": "Llegada VFR — Espacio Clase D",
+        "objective": "Contactar a la torre e integrarte al circuito para aterrizar en un aeropuerto Clase D.",
+        "operation": "Llegada VFR",
+        "environment": "Diurno, VMC (aeropuerto real — material de entrenamiento)",
+        "difficulty": "Básico", "est_minutes": 7, "playable": True,
+        "briefing": (
+            f"Vuelas una aeronave de aviación general e ingresas al espacio aéreo Clase D de {ap['name']} ({ap['icao']}). "
+            f"Estás {start_pos_en[1]} a 2500 pies. Primero obtén el ATIS ({f['ATIS']}), luego contacta a {a} Tower ({f['Tower']}), "
+            f"integra el circuito por viento en cola izquierdo a la pista {ap['runway']} y aterriza. Cartas FAA reales — solo para entrenamiento."
+        ),
+        "geo_route": route, "geo_traffic": traffic, "map_type": "faa_charts", "initial_zoom": zoom,
+        "route_holds": [],
+        "close_chart": close_chart,
+        "flow": ARRIVAL_FLOW, "critical": "initial_call, landing",
+        "objectives": [
+            _atis_obj("ATIS", f["ATIS"]),
+            _obj("initial_call", "Llamada inicial a Torre", "Reporta posición, altitud, intención y la información ATIS.",
+                 f"Cambia a {a} Tower en {f['Tower']} y haz tu llamada inicial.",
+                 f"{a} Tower, {{acft}} {{cs}}, {start_pos_en[0]}, two thousand five hundred, inbound for landing with information {ap['atis_letter']}."),
+            _obj("pattern_entry", "Lectura de entrada al circuito", f"Lee de vuelta la instrucción de ingreso (viento en cola izquierdo pista {ap['runway']}).",
+                 "Lee de vuelta la instrucción de entrada al circuito.",
+                 f"Enter left downwind runway {rwy_sp}, {{acft}} {{cs}}."),
+            _obj("midfield", "Reporte en viento en cola", "Reporta a mitad de viento en cola izquierdo.",
+                 "Cuando estés a mitad del viento en cola, repórtalo a la Torre.",
+                 f"{a} Tower, {{acft}} {{cs}}, midfield left downwind runway {rwy_sp}."),
+            _obj("landing", "Lectura de autorización de aterrizaje", f"Lee de vuelta 'cleared to land runway {rwy_sp}'.",
+                 "Lee de vuelta la autorización de aterrizaje.",
+                 f"Runway {rwy_sp}, cleared to land, {{acft}} {{cs}}."),
+        ],
+        "expected": {"facility": f"{a} Tower", "frequency": f["Tower"]},
+    }
+
+
+def _ctaf_scenario(ap):
+    f = ap["frequencies"]
+    t = f"{ap['atc_name']} traffic"
+    end = ap["atc_name"]
+
+    def say(body):
+        return f"{t}, {{acft}} {{cs}}, {body}, {end}."
+    objs = [
+        _atis_obj("ASOS", f["ASOS"]),
+        _obj("ctaf_taxi", "Anuncio de rodaje", "En la CTAF: aeropuerto + traffic, matrícula, rodando de la rampa a la pista 27, aeropuerto.",
+             f"Cambia a la CTAF {f['CTAF']} y anuncia que ruedas de la rampa a la pista 27.",
+             say("taxiing from the ramp to runway two seven")),
+        _obj("ctaf_departure", "Anuncio de despegue", "En el punto de espera: anuncia que entras a la pista 27 y despegas, permaneciendo en el circuito.",
+             "En el punto de espera, anuncia que entras a la pista 27 para despegar (permaneces en el circuito).",
+             say("departing runway two seven, remaining in the pattern")),
+        _obj("ctaf_crosswind", "Anuncio viento cruzado", "Al girar a viento cruzado, anúncialo.",
+             "Al virar a viento cruzado (izquierda), anúncialo en la CTAF.",
+             say("left crosswind runway two seven")),
+        _obj("ctaf_downwind", "Anuncio viento en cola", "En el tramo de viento en cola, anúncialo.",
+             "En el viento en cola izquierdo, anúncialo en la CTAF.",
+             say("left downwind runway two seven, full stop")),
+        _obj("ctaf_base", "Anuncio de base", "Al virar a base, anúncialo.",
+             "Al virar a base, anúncialo en la CTAF.",
+             say("left base runway two seven")),
+        _obj("ctaf_final", "Anuncio de final", "En final, anúncialo.",
+             "En final, anúncialo en la CTAF.",
+             say("final runway two seven, full stop")),
+        _obj("ctaf_clear", "Pista libre", "Al salir de la pista, anuncia 'clear of runway 27'.",
+             "Tras aterrizar, anuncia que dejaste libre la pista 27.",
+             say("clear of runway two seven, taxiing to the ramp")),
+    ]
+    return {
+        "id": "ctaf_pattern_kvta", "airport_icao": ap["icao"],
+        "name": "Circuito sin Torre — CTAF",
+        "objective": "Salir, volar el circuito y aterrizar haciendo autoanuncios en un aeropuerto no controlado.",
+        "operation": "Circuito no controlado",
+        "environment": "Diurno, VMC (aeropuerto real — material de entrenamiento)",
+        "difficulty": "Básico", "est_minutes": 9, "playable": True,
+        "briefing": (
+            f"Estás en la rampa de {ap['name']} ({ap['icao']}), un aeropuerto sin torre. Escucha el ASOS en {f['ASOS']} "
+            f"y cambia a la CTAF {f['CTAF']}. No hay controlador: tú anuncias cada fase (rodaje, despegue, viento cruzado, "
+            f"viento en cola, base, final y pista libre). Formato: '{t}', matrícula, posición, intención y '{end}' al final. "
+            "Atento a otras aeronaves que también se anuncian. Solo entrenamiento."
+        ),
+        "geo_route": VTA_PATTERN_ROUTE, "geo_traffic": [], "map_type": "faa_charts", "initial_zoom": 15,
+        "route_holds": [{"until": "ctaf_taxi", "idx": 0}, {"until": "ctaf_departure", "idx": 4}, {"until": "ctaf_clear", "idx": 16}],
+        "close_chart": "kvta_sat",
+        "flow": "", "critical": "ctaf_departure, ctaf_final",
+        "objectives": objs, "ctaf": True,
+        "expected": {"facility": f"{ap['atc_name']} Traffic", "frequency": f["CTAF"]},
+    }
+
+
+KVNY, KOSU, KVTA = AIRPORTS["KVNY"], AIRPORTS["KOSU"], AIRPORTS["KVTA"]
+SCENARIOS = {}
+for _s in [
+    _departure_scenario("vfr_departure_classd", KVNY, VNY_GROUND_ROUTE, "Alpha, cruzando la 16R",
+                        "Alpha and Charlie, cross runway one six right, hold short runway one six left", 5),
+    _arrival_scenario("vfr_arrival_classd", KVNY, VNY_ARRIVAL_ROUTE, ("ten miles east", "10 millas al este"), VNY_TRAFFIC, "kvny_ils16r", 12),
+    _departure_scenario("kosu_departure", KOSU, OSU_GROUND_ROUTE, "Alpha",
+                        "Alpha, hold short runway two seven left", 5),
+    _arrival_scenario("kosu_arrival", KOSU, OSU_ARRIVAL_ROUTE, ("ten miles southwest", "10 millas al suroeste"), [], "kosu_ad", 12),
+    _ctaf_scenario(KVTA),
+]:
+    SCENARIOS[_s["id"]] = _s
+SCENARIOS["flight_following"] = {
+    "id": "flight_following", "airport_icao": "KVNY", "name": "Flight Following (VFR)",
+    "objective": "Solicitar y mantener seguimiento de tránsito.", "operation": "En ruta",
+    "environment": "Diurno, VMC", "difficulty": "Intermedio", "est_minutes": 8, "playable": False,
+}
+for _s in SCENARIOS.values():
+    _s["airport"] = AIRPORTS[_s["airport_icao"]]
+
+# ---------------------------------------------------------------------------
+# Ambient radio traffic (other aircraft).  Ambient only: never changes the
+# student's clearances.  ("atc"|"p1"|"p2"|"p3", text)
+# ---------------------------------------------------------------------------
+OTHER = [("Skyhawk", "three two victor"), ("Cherokee", "eight four tango"), ("Bonanza", "seven one delta"),
+         ("Cirrus", "five five golf"), ("Archer", "two niner kilo")]
+
+
+def traffic_scripts(ap: dict) -> dict:
+    a = ap["atc_name"]
+    r = rwy_words(ap["runway"])
+    if not ap["towered"]:
+        t = f"{a} traffic"
+        return {"CTAF": [
+            [("p1", f"{t}, Skyhawk three two victor, ten miles south, inbound for landing, will enter left downwind runway {r}, {a}.")],
+            [("p2", f"{t}, Cherokee eight four tango, departing runway {r}, departing to the north, {a}.")],
+            [("p3", f"{t}, Bonanza seven one delta, five miles east at three thousand, overflying the field to the west, {a}.")],
+            [("p1", f"{t}, Skyhawk three two victor, left downwind runway {r}, full stop, {a}.")],
+            [("p2", f"{t}, Archer two niner kilo, clear of runway {r}, taxiing to the ramp, {a}.")],
+            [("p3", f"{t}, Cirrus five five golf, ten miles northwest, two thousand five hundred, will advise, {a}.")],
+        ]}
+    return {
+        "Ground": [
+            [("p1", f"{a} Ground, Skyhawk three two victor, at the ramp, request taxi for VFR departure."),
+             ("atc", f"Skyhawk three two victor, {a} Ground, runway {r}, taxi via Alpha, hold short runway {r}."),
+             ("p1", f"Runway {r}, taxi via Alpha, hold short, Skyhawk three two victor.")],
+            [("p2", f"{a} Ground, Cherokee eight four tango, clear of runway {r}, taxi to parking."),
+             ("atc", "Cherokee eight four tango, taxi to parking via Alpha."),
+             ("p2", "Alpha to parking, eight four tango.")],
+            [("atc", "Bonanza seven one delta, give way to the Skyhawk from your left, then taxi via Alpha."),
+             ("p3", "Give way to the Skyhawk, then Alpha, seven one delta.")],
+            [("p3", f"{a} Ground, Cirrus five five golf, request progressive taxi to the self serve fuel."),
+             ("atc", "Cirrus five five golf, turn left next taxiway, fuel will be on your right."),
+             ("p3", "Left next taxiway, five five golf.")],
+        ],
+        "Tower": [
+            [("p1", f"{a} Tower, Skyhawk three two victor, ten miles north, two thousand five hundred, inbound for landing with information {ap['atis_letter']}."),
+             ("atc", f"Skyhawk three two victor, {a} Tower, enter right downwind runway {r}, report midfield."),
+             ("p1", f"Right downwind runway {r}, report midfield, three two victor.")],
+            [("atc", f"Cherokee eight four tango, runway {r}, cleared for takeoff, make right crosswind departure."),
+             ("p2", f"Cleared for takeoff runway {r}, right crosswind, eight four tango.")],
+            [("p3", "Bonanza seven one delta, midfield right downwind."),
+             ("atc", "Bonanza seven one delta, number two following a Cessna on base, cleared to land."),
+             ("p3", "Number two, cleared to land, seven one delta.")],
+            [("atc", "Archer two niner kilo, frequency change approved, good day."),
+             ("p2", "Frequency change approved, two niner kilo, good day.")],
+        ],
+        "Approach": [
+            [("p1", "Approach, Skyhawk three two victor, request flight following."),
+             ("atc", "Skyhawk three two victor, squawk four five two one."),
+             ("p1", "Four five two one, three two victor.")],
+            [("atc", "Bonanza seven one delta, traffic twelve o'clock, five miles, opposite direction, altitude indicates four thousand five hundred."),
+             ("p3", "Looking for traffic, seven one delta.")],
+        ],
+    }

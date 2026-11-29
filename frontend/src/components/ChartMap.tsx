@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 const C = { atc: '#2196F3', pilot: '#00BCD4', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', panel: 'rgba(10,14,20,0.82)' };
 const TILE = 256;
 const ARCGIS = 'https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services';
-const MINZ = 8, MAXZ = 17, TILE_MAXZ = 15;
+const MINZ = 8, MAXZ = 17, TILE_MAXZ = 12; // FAA tile service has no tiles above z12
 
 const lon2x = (lon: number, z: number) => (lon + 180) / 360 * Math.pow(2, z);
 const lat2y = (lat: number, z: number) => {
@@ -26,7 +26,15 @@ export interface CloseChart {
   approx?: boolean;
   bounds: { north: number; south: number; west: number; east: number };
 }
+export interface ChartLayer {
+  uri: string;
+  label: string;
+  bounds: { north: number; south: number; west: number; east: number };
+  min_zoom: number;
+  max_zoom: number;
+}
 interface Props {
+  layers?: ChartLayer[];
   aircraft: { lat: number; lon: number; hdg: number };
   traffic?: LL[];
   runways?: { lat1: number; lon1: number; lat2: number; lon2: number }[];
@@ -36,7 +44,7 @@ interface Props {
   closeChart?: CloseChart | null;
 }
 
-export default function ChartMap({ aircraft, traffic = [], runways = [], trail = [], initialCenter, initialZoom = 12, closeChart }: Props) {
+export default function ChartMap({ layers = [], aircraft, traffic = [], runways = [], trail = [], initialCenter, initialZoom = 12, closeChart }: Props) {
   const [size, setSize] = useState({ w: 320, h: 420 });
   const [view, setView] = useState<LL>(initialCenter);
   const [zoom, setZoom] = useState(initialZoom);
@@ -53,9 +61,13 @@ export default function ChartMap({ aircraft, traffic = [], runways = [], trail =
   const tileZ = Math.max(MINZ, Math.min(TILE_MAXZ, Math.round(zoom)));
   const service = tileZ <= 9 ? 'VFR_Sectional' : 'VFR_Terminal';
   const showChart = !!closeChart && zoom >= closeChart.minZoom - 0.25;
+  const inView = (b: ChartLayer['bounds']) => viewLat <= b.north && viewLat >= b.south && viewLon >= b.west && viewLon <= b.east;
+  // Offline FAA images (saved on the phone) for the current zoom; sharper ones stack on top
+  const activeLayers = layers.filter((l) => zoom >= l.min_zoom && zoom < l.max_zoom);
+  const topLayer = [...activeLayers].reverse().find((l) => inView(l.bounds));
   const label = showChart
     ? `${closeChart!.label}${closeChart!.approx ? ' · alineación aprox.' : ''}`
-    : tileZ <= 9 ? 'Seccional' : 'Terminal (TAC)';
+    : topLayer ? topLayer.label : tileZ <= 9 ? 'Seccional' : 'Terminal (TAC)';
   const s = Math.pow(2, zoom - tileZ);
 
   const cx = lon2x(viewLon, tileZ) * TILE;
@@ -136,6 +148,15 @@ export default function ChartMap({ aircraft, traffic = [], runways = [], trail =
       {tiles.map((t) => (
         <Image key={t.key} source={{ uri: t.uri }} style={{ position: 'absolute', left: t.left, top: t.top, width: t.sz, height: t.sz }} />
       ))}
+
+      {/* Offline FAA chart images */}
+      {activeLayers.map((l) => {
+        const nw = geoToScreen(l.bounds.north, l.bounds.west);
+        const se = geoToScreen(l.bounds.south, l.bounds.east);
+        if (se.x < 0 || se.y < 0 || nw.x > size.w || nw.y > size.h) return null;
+        return <Image key={l.uri} testID="atc-layer-chart" source={{ uri: l.uri }} resizeMode="stretch" fadeDuration={0}
+          style={{ position: 'absolute', left: nw.x, top: nw.y, width: se.x - nw.x, height: se.y - nw.y }} />;
+      })}
 
       {/* Official FAA chart (airport diagram / approach) at close zoom */}
       {chartRect && (

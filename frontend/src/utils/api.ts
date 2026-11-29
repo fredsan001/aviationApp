@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+export const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
 const api = axios.create({
   baseURL: `${API_URL}/api`,
@@ -382,8 +382,20 @@ export const apiService = {
     const response = await api.get('/atc/trainer/config');
     return response.data;
   },
-  atcTrainerScenarios: async () => {
-    const response = await api.get('/atc/trainer/scenarios');
+  atcTrainerScenarios: async (airport?: string) => {
+    const response = await api.get('/atc/trainer/scenarios', { params: airport ? { airport } : {} });
+    return response.data;
+  },
+  atcTrainerAirports: async () => {
+    const response = await api.get('/atc/trainer/airports');
+    return response.data;
+  },
+  atcTrainerAirportPack: async (icao: string) => {
+    const response = await api.get(`/atc/trainer/airports/${icao}/pack`);
+    return response.data;
+  },
+  atcTrainerTraffic: async (sid: string, frequency: string, chain = false) => {
+    const response = await api.get(`/atc/trainer/sessions/${sid}/traffic`, { params: { frequency, chain }, timeout: 60000 });
     return response.data;
   },
   atcTrainerChartUrl: (name: string) => `${API_URL}/api/atc/trainer/chart/${encodeURIComponent(name)}`,
@@ -414,7 +426,7 @@ export const apiService = {
     const response = await api.get(`/atc/trainer/sessions/${sid}/atis`, { timeout: 90000 });
     return response.data;
   },
-  atcTrainerTransmit: async (sid: string, data: { message: string; frequency?: string; is_text?: boolean }) => {
+  atcTrainerTransmit: async (sid: string, data: { message: string; frequency?: string; is_text?: boolean; position?: string }) => {
     const response = await api.post(`/atc/trainer/sessions/${sid}/transmit`, data, { timeout: 90000 });
     return response.data;
   },
