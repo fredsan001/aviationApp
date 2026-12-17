@@ -39,8 +39,8 @@ VOICES = {
     "p5": "pqHfZKP75CvOlQylNhV4",        # Bill
 }
 MODEL = "eleven_multilingual_v2"
-SPEED = {"atc": 1.30, "pilot": 1.0, "atis": 0.95,
-         "p1": 1.05, "p2": 1.12, "p3": 1.20, "p4": 1.08, "p5": 1.16}
+SPEED = {"atc": 1.60, "pilot": 1.30, "atis": 0.95,
+         "p1": 1.25, "p2": 1.35, "p3": 1.45, "p4": 1.30, "p5": 1.40}
 TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
 
 
@@ -137,7 +137,7 @@ def radioize(voice: np.ndarray, rng=None) -> np.ndarray:
     t = np.arange(len(v)) / SR
     v *= 1 + 0.2 * np.sin(2 * np.pi * 1.1 * t + rng.uniform(0, 6)) * np.sin(2 * np.pi * 3.1 * t)
     v *= 10 ** (-12 / 20) / (np.sqrt(np.mean(v ** 2)) + 1e-12)
-    pre, post = int(SR * 0.12), int(SR * 0.10)
+    pre, post = int(SR * 0.08), int(SR * 0.06)
     out = np.concatenate([np.zeros(pre), v, np.zeros(post)])
     out += _noise(len(out), rng, -12 - 16)                     # static ~16 dB under speech
     out += 10 ** (-40 / 20) * np.sin(2 * np.pi * 120 * np.arange(len(out)) / SR)  # faint hum
@@ -216,10 +216,10 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1") -> 
             if not raw:
                 return None
             parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED)), rng))
-            parts.append(bed(0.7, rng))
+            parts.append(bed(0.35, rng))
         return _encode(np.concatenate(parts[:-1]))
     try:
-        mp3 = _cached("v2|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached("v3|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)

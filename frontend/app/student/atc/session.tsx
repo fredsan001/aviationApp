@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, KeyboardAvoidingView, Keyboard } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, KeyboardAvoidingView, Keyboard, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, Stack } from 'expo-router';
 import { useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
@@ -19,7 +19,9 @@ const TRAFFIC_GAP: Record<string, [number, number]> = { low: [40, 60], medium: [
 const HINT_AFTER_MS = 12000;
 const BASE_SPEED = 3; // 1x on the speed button = 3x real time
 const SPEEDS = [1, 5, 10];
-const TRAFFIC_MAX_S = 150; // ambient aircraft complete their manoeuvre within ~2.5 min
+const NUDGE_AFTER_MS = 25000; // ATC calls again if the pilot does not answer
+const EXPECTS_REPLY = /(taxi|cleared|enter|contact|report|hold short|squawk|traffic|did you copy|say again|turn|follow|number|line up|runway)/i;
+const ADVISORY_MAX = 2;
 
 const sameFreq = (a?: string, b?: string) => !!a && !!b && Math.abs(parseFloat(a) - parseFloat(b)) < 0.0005;
 const digitsOf = (f: string) => (f || '').replace(/\D/g, '').slice(0, 6);
@@ -148,18 +150,26 @@ export default function Session() {
     if (!trafficAc.length || paused) return;
     const id = setInterval(() => {
       const now = Date.now();
-      setTrafficAc((l) => l.filter((a) => ((now - a.start) / 1000) * a.factor < a.cum[a.cum.length - 1]));
+      // Traffic shares the same simulated clock as the student's aircraft (1x / 5x / 10x)
+      setTrafficAc((l) => l.map((a) => ({ ...a, t: a.t + BASE_SPEED * timeScale })).filter((a) => a.t < a.cum[a.cum.length - 1]));
+      void now;
       setTick((t) => t + 1);
     }, 1000);
     return () => clearInterval(id);
-  }, [trafficAc.length, paused]);
+  }, [trafficAc.length, paused, timeScale]);
 
   // ---------- audio helpers
+  const lastTrafficEnd = useRef(0);
+  const typingRef = useRef(false); typingRef.current = message.trim().length > 0;
+  const awaitRef = useRef<{ since: number; level: number; text: string } | null>(null);
+  const expectReply = (text: string) => { awaitRef.current = EXPECTS_REPLY.test(text) ? { since: Date.now(), level: 0, text } : null; };
+  const stat = (event: string) => { apiService.atcTrainerStat(sessionId!, event).catch(() => {}); };
   const markBusy = useCallback((ms: number, text: string, kind: 'atc' | 'traffic') => {
     const until = Date.now() + Math.max(1500, ms);
     setBusy({ until, text, kind });
     setTimeout(() => setBusy((b) => (b && b.until === until ? null : b)), Math.max(1500, ms) + 50);
     lastAct.current = until;
+    if (kind === 'traffic') lastTrafficEnd.current = until;
   }, []);
 
   const clipTimers = useRef<any[]>([]);
@@ -251,7 +261,8 @@ export default function Session() {
               const cum = routeTimes(a.path);
               const total = cum[cum.length - 1] || 1;
               const d = clips[i]?.duration_ms || 4000;
-              const item = { cs: a.cs, path: a.path, cum, start: now, factor: Math.max(1, total / TRAFFIC_MAX_S), hotFrom: now + off, hotUntil: now + off + d };
+              void total;
+              const item = { cs: a.cs, type: a.type, path: a.path, cum, t: 0, hotFrom: now + off, hotUntil: now + off + d };
               off += d + 400;
               return item;
             });
@@ -282,13 +293,104 @@ export default function Session() {
         && !!activeObj?.say;
       if (hintUsed.current.has(stepKey)) return; // shown once per step
       if (!myTurn || panelRef.current !== 'map') { lastAct.current = Date.now(); return; }
-      if (Date.now() - lastAct.current > HINT_AFTER_MS) { hintUsed.current.add(stepKey); setHint(true); }
+      if (Date.now() - lastAct.current > HINT_AFTER_MS) { hintUsed.current.add(stepKey); setHint(true); stat('hint_shown'); }
     }, 1000);
     return () => clearInterval(id);
   }, [session?.mode, paused, activeObj?.say, stepKey]);
 
+  // ---------- visual-only traffic on other frequencies (e.g. Tower arrivals seen while on Ground)
+  const towerFreq = sc?.frequencies?.Tower;
+  useEffect(() => {
+    if (!towerFreq || level === 'none' || paused || !sessionId || sameFreq(comActive, towerFreq)) return;
+    let alive = true;
+    let timer: any;
+    const gap = TRAFFIC_GAP[level] || TRAFFIC_GAP.low;
+    const fire = async () => {
+      try {
+        const r = await apiService.atcTrainerTraffic(sessionId!, towerFreq, false, true);
+        if (alive && r.aircraft?.length) {
+          setTrafficAc((list) => [...list.filter((a) => !r.aircraft.some((n: any) => n.cs === a.cs)),
+            ...r.aircraft.map((a: any) => ({ cs: a.cs, type: a.type, path: a.path, cum: routeTimes(a.path), t: 0, hotFrom: 0, hotUntil: 0 }))]);
+        }
+      } catch { /* ignore */ }
+      if (alive) timer = setTimeout(fire, rand([gap[0] * 1.5, gap[1] * 1.5]));
+    };
+    timer = setTimeout(fire, rand([gap[0] / 3, gap[0] / 2]));
+    return () => { alive = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [towerFreq, level, paused, sessionId, comActive]);
+
+  // ---------- traffic advisories from Tower / Approach (max 2 per session)
+  const advCount = useRef(0);
+  const lastAdv = useRef(0);
+  const trafficRef = useRef<any[]>([]); trafficRef.current = trafficAc;
+  const tSecRef = useRef(0); tSecRef.current = tSec;
+  useEffect(() => {
+    if (!sc || sc.ctaf || level === 'none' || paused || !sessionId) return;
+    const id = setInterval(async () => {
+      const b = busyRef.current;
+      if (advCount.current >= ADVISORY_MAX || Date.now() - lastAdv.current < 40000 || awaitRef.current) return;
+      if (!/tower|approach|departure/i.test(expectedFacility) || !sameFreq(freqRef.current, expectedFreq)) return;
+      if (sendingRef.current || recRef.current || (b && b.until > Date.now())) return;
+      const own = routeAt(sc.geo_route || [], cumRef.current, tSecRef.current);
+      const field = sc.airport?.field_elev_ft || 0;
+      const nm = (q: any) => Math.hypot((q.lat - own.lat) * 60, (q.lon - own.lon) * 60 * Math.cos((own.lat * Math.PI) / 180));
+      const cand = trafficRef.current.map((a) => ({ a, q: routeAt(a.path, a.cum, a.t) }))
+        .find(({ q }) => q.alt > field + 300 && nm(q) > 0.5 && nm(q) < 6);
+      if (!cand) return;
+      lastAdv.current = Date.now(); advCount.current += 1;
+      try {
+        const r = await apiService.atcTrainerAdvisory(sessionId!, { own: { lat: own.lat, lon: own.lon, hdg: own.hdg, alt: own.alt },
+          target: { cs: cand.a.cs, type: cand.a.type, lat: cand.q.lat, lon: cand.q.lon, hdg: cand.q.hdg, alt: cand.q.alt } });
+        if (!sameFreq(freqRef.current, expectedFreq)) return;
+        playClip(r.audio_base64);
+        markBusy(r.duration_ms, r.atc, 'atc');
+        expectReply(r.atc);
+        setTrafficAc((l) => l.map((a) => (a.cs === r.cs ? { ...a, blinkUntil: Date.now() + 6000 } : a)));
+        setTranscript((t) => [...t, { role: 'atc', text: r.atc, facility: r.facility }]);
+      } catch { /* ignore */ }
+    }, 5000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sc, level, paused, sessionId, expectedFacility, expectedFreq]);
+
+  // ---------- ATC calls again when the pilot does not answer
+  useEffect(() => {
+    if (!sc || sc.ctaf || paused || !sessionId) return;
+    const id = setInterval(async () => {
+      const w = awaitRef.current;
+      const b = busyRef.current;
+      if (!w || doneRef.current || sendingRef.current || recRef.current || typingRef.current || (b && b.until > Date.now())) return;
+      const trafficSpoke = lastTrafficEnd.current > w.since && Date.now() > lastTrafficEnd.current;
+      if (!(trafficSpoke || Date.now() - w.since > NUDGE_AFTER_MS)) return;
+      const level = w.level + 1;
+      awaitRef.current = level >= 2 ? null : { since: Date.now() + 60000, level, text: w.text };
+      try {
+        const r = await apiService.atcTrainerNudge(sessionId!, level, w.text);
+        if (!sameFreq(freqRef.current, expectedFreq)) return;
+        playClip(r.audio_base64);
+        markBusy(r.duration_ms, r.atc, 'atc');
+        if (awaitRef.current) awaitRef.current.since = Date.now() + (r.duration_ms || 2000);
+        setTranscript((t) => [...t, { role: 'atc', text: r.atc, facility: r.facility }]);
+      } catch { /* ignore */ }
+    }, 2000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sc, paused, sessionId, expectedFreq]);
+
+  // Android back button asks before leaving the session
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { confirmExitRef.current(); return true; });
+    return () => sub.remove();
+  }, []);
+  const confirmExitRef = useRef<() => void>(() => {});
+
   // ---------- transmissions
   const promptFinishReady = () => {
+    if (Platform.OS === 'web') {
+      if (window.confirm('Vuelo completado. ¿Ver tu evaluación?')) doFinish();
+      return;
+    }
     Alert.alert('Vuelo completado', 'Has completado los objetivos. ¿Ver tu evaluación?', [
       { text: 'Seguir', style: 'cancel' },
       { text: 'Ver debrief', onPress: doFinish },
@@ -299,6 +401,7 @@ export default function Session() {
     const b = busyRef.current;
     if (b && b.until > Date.now()) {
       setWarn('Frecuencia ocupada — espera a que termine la transmisión');
+      stat('busy_tx');
       setTimeout(() => setWarn(''), 2800);
       return true;
     }
@@ -310,6 +413,7 @@ export default function Session() {
     if (frequencyBusy()) return;
     setSending(true); setHint(false); setShowPhrase(false);
     lastAct.current = Date.now();
+    awaitRef.current = null;
     try {
       const g = routeAt(sc.geo_route || [], cumRef.current, tSec);
       const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label });
@@ -318,8 +422,18 @@ export default function Session() {
       setObjectives(r.objectives || s.objectives || []);
       setExpectedFreq(s.active_frequency); setExpectedFacility(s.active_facility);
       if (!r.no_response && r.atc) {
-        playClip(r.audio_base64);
-        markBusy(r.duration_ms || 3000, r.atc, 'atc');
+        const speakReply = () => {
+          if (!sameFreq(freqRef.current, comActive)) return;
+          playClip(r.audio_base64);
+          markBusy(r.duration_ms || 3000, r.atc, 'atc');
+          if (!r.wrong_station) expectReply(r.atc);
+        };
+        if (r.standby) {
+          // Busy controller: "standby" now, the actual reply a few seconds later
+          playClip(r.standby.audio_base64);
+          markBusy(r.standby.duration_ms || 1800, r.standby.text, 'atc');
+          clipTimers.current.push(setTimeout(speakReply, (r.standby.duration_ms || 1800) + r.standby.delay_ms));
+        } else speakReply();
       }
       if (s.complete) { doneRef.current = true; promptFinishReady(); }
       setMessage('');
@@ -377,6 +491,12 @@ export default function Session() {
     try {
       const r = await apiService.atcTrainerFinish(sessionId!);
       if (r.debrief_status === 'unavailable') {
+        setFinishing(false);
+        if (Platform.OS === 'web') {
+          window.alert(r.message || 'Evaluación no disponible por ahora. Puedes reintentar.');
+          router.replace('/student/atc');
+          return;
+        }
         Alert.alert('Evaluación', r.message || 'No disponible por ahora. Puedes reintentar.', [
           { text: 'OK', onPress: () => router.replace('/student/atc') },
         ]);
@@ -384,12 +504,19 @@ export default function Session() {
         router.replace({ pathname: '/student/atc/debrief', params: { attemptId: r.attempt_id } });
       }
     } catch {
-      Alert.alert('Error', 'No se pudo generar la evaluación.');
+      if (Platform.OS === 'web') window.alert('No se pudo generar la evaluación.');
+      else Alert.alert('Error', 'No se pudo generar la evaluación.');
       setFinishing(false);
     }
   };
 
   const confirmExit = () => {
+    if (Platform.OS === 'web') {
+      // Alert buttons do nothing on web: OK = evaluate, Cancel = ask about leaving without saving
+      if (window.confirm('¿Terminar el vuelo y ver tu evaluación?')) doFinish();
+      else if (window.confirm('¿Salir sin guardar? El vuelo no contará como completado.')) router.replace('/student/atc');
+      return;
+    }
     Alert.alert('Salir', 'Si sales ahora el vuelo no contará como completado.', [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Terminar y evaluar', onPress: doFinish },
@@ -397,6 +524,7 @@ export default function Session() {
     ]);
   };
 
+  confirmExitRef.current = confirmExit;
   if (loading || !sc) return <SafeAreaView style={styles.container}><ActivityIndicator color={C.atc} style={{ marginTop: 60 }} /></SafeAreaView>;
 
   const route = sc.geo_route || [];
@@ -404,8 +532,9 @@ export default function Session() {
   const spd = held ? 0 : g.spd;
   const nowMs = Date.now();
   const trafficLL = trafficAc.map((a) => {
-    const q = routeAt(a.path, a.cum, ((nowMs - a.start) / 1000) * a.factor);
-    return { lat: q.lat, lon: q.lon, hdg: q.hdg, label: a.cs, hot: nowMs >= a.hotFrom && nowMs < a.hotUntil };
+    const q = routeAt(a.path, a.cum, a.t);
+    const blink = nowMs < (a.blinkUntil || 0) && Math.floor(nowMs / 500) % 2 === 0;
+    return { lat: q.lat, lon: q.lon, hdg: q.hdg, label: a.cs, hot: blink || (nowMs >= a.hotFrom && nowMs < a.hotUntil) };
   });
   const mmss = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
   const atisStep = activeObj?.id === 'atis';
@@ -423,16 +552,18 @@ export default function Session() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      {/* No swipe-back during the session: dragging the map must never leave it */}
+      <Stack.Screen options={{ gestureEnabled: false, fullScreenGestureEnabled: false }} />
       {/* Top bar */}
       <View style={styles.topBar}>
-        <TouchableOpacity onPress={confirmExit} style={styles.iconBtn}><Ionicons name="close" size={22} color={C.text} /></TouchableOpacity>
+        <TouchableOpacity testID="atc-close-btn" onPress={confirmExit} style={styles.iconBtn} accessibilityLabel="Salir"><Ionicons name="close" size={22} color={C.text} /></TouchableOpacity>
         <Text style={styles.topTitle} numberOfLines={1}>{session?.callsign} · {sc.airport_icao}</Text>
         <TouchableOpacity testID="atc-pause-btn" onPress={() => { setPaused((v) => !v); if (!paused) stopClip(); }} style={[styles.pauseBtn, paused && styles.pauseBtnOn]}
           accessibilityLabel={paused ? 'Reanudar' : 'Pausa'}>
           <Ionicons name={paused ? 'play' : 'pause'} size={16} color="#fff" />
           <Text style={styles.pauseText}>{paused ? 'Reanudar' : 'Pausa'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity onPress={doFinish} style={styles.finishBtn} disabled={finishing}>
+        <TouchableOpacity testID="atc-finish-btn" onPress={doFinish} style={styles.finishBtn} disabled={finishing}>
           {finishing ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.finishText}>Terminar</Text>}
         </TouchableOpacity>
       </View>
@@ -509,7 +640,7 @@ export default function Session() {
             {showPhrase ? (
               <Text testID="atc-idle-phrase" style={styles.hintPhrase}>“{activeObj?.say}”</Text>
             ) : (
-              <TouchableOpacity testID="atc-show-phrase" style={styles.hintBtn} onPress={() => setShowPhrase(true)}>
+              <TouchableOpacity testID="atc-show-phrase" style={styles.hintBtn} onPress={() => { setShowPhrase(true); stat('phrase_shown'); }}>
                 <Text style={styles.hintBtnText}>Mostrar qué debo decir</Text>
               </TouchableOpacity>
             )}

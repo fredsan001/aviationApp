@@ -1,101 +1,111 @@
-# Repasos en segundo plano y radio ATC más realista
+# Entrenador ATC — ATC atento, tráfico coherente e informe detallado
 
-Los videos del botón "Repasos" siguen sonando con la app cerrada o la pantalla bloqueada, y se pueden pausar o continuar desde ahí.
-En el Entrenador ATC: el audio se corta bien al cambiar de frecuencia, las voces son más rápidas, el avión avanza más rápido, la frecuencia equivocada se maneja como en la vida real y el tráfico se ve en el mapa.
+El ATC informa de tráfico cercano, pide "standby", insiste cuando el alumno no responde y lo llama a estar atento.
+El tráfico se mueve con sentido y se acelera junto con el avión propio. El informe muestra los errores de radio. También se corrige el mapa y se revisa la app tras la actualización a SDK 58.
 
 ## Para quién
-Alumnos piloto hispanohablantes que repasan videos de fraseología y practican radio ATC en inglés.
+Alumnos piloto hispanohablantes que practican radio ATC en inglés en KVNY, KOSU y KVTA.
 
 ## Funciones y experiencia principales
 
-### 1. Repasos en segundo plano
-- Al reproducir un video desde el botón "Repasos", el audio sigue sonando:
-  - al salir de la app;
-  - con la pantalla bloqueada.
-- En la pantalla bloqueada y en el centro de control aparecen:
-  - el título del video;
-  - los botones de pausar y continuar.
-- Al volver a la app, el video sigue en el mismo punto.
+### 1. Aviso de tráfico cercano (se evalúa)
+- En Torre y Aproximación, el ATC avisa de tráfico relevante con posición, dirección, distancia y altitud. Ejemplo: "Cessna 428AE, traffic two o'clock, three miles, northbound, a Skyhawk at two thousand five hundred".
+- El aviso coincide con una aeronave que se ve en el mapa.
+- El alumno debe responder:
+  - "traffic in sight", si la ve;
+  - "looking for traffic", si aún no la ve.
+- La respuesta se evalúa en el informe.
+- En el modo guiado, el instructor explica en español la fraseología correcta.
+- En KVTA, sin torre, no hay controlador que avise. Otras aeronaves anuncian su posición en la CTAF como hasta ahora.
 
-### 2. Cambio de frecuencia sin audio colgado
-- Al cambiar de frecuencia se corta de inmediato todo lo que suena en la anterior: ATIS, respuesta del ATC o tráfico.
-- Solo suena lo que corresponde a la frecuencia nueva.
+### 2. "Standby" y pedido de espera
+- Según el nivel de tráfico, el ATC a veces responde la llamada del alumno con "Cessna 428AE, standby". El resto de la respuesta llega unos segundos después.
+- Con mucho tráfico, el ATC también puede pedir "hold your request" o "remain clear, I'll call you back".
+- La frecuencia de esa respuesta depende del nivel elegido:
+  - Sin tráfico: nunca.
+  - Poco: rara vez.
+  - Medio: a veces.
+  - Mucho: con frecuencia.
 
-### 3. Sugerencia de comunicar
-- Aparece solo en la pestaña Mapa.
-- Aparece una sola vez por paso de la sesión.
-- Si se cierra o se usa, no vuelve a salir en ese paso.
+### 3. El ATC insiste cuando el alumno no responde
+- Si el ATC le da una instrucción al alumno y este no contesta mientras otra aeronave transmite, el ATC vuelve a llamarlo:
+  - "Cessna 428AE, did you copy?"
+  - o repite la instrucción.
+- Si sigue sin responder tras otro intervalo de unos 25 s, el ATC le llama la atención: "Cessna 428AE, monitor the frequency, I've called you twice".
+- Cada uno de estos casos queda registrado como "llamada sin responder" en el informe.
 
-### 4. Voces más rápidas y variadas
-- El controlador habla todavía más rápido que ahora.
-- Cada aeronave de tráfico tiene su propia voz y su propio ritmo, para distinguirlas entre sí.
+### 4. Informe con errores de radio
+El informe final incluye una sección nueva, "Uso de la radio", con:
+- Llamadas en frecuencia incorrecta: cuántas y en qué frecuencia.
+- Veces que transmitió con la frecuencia ocupada.
+- Sugerencias usadas: aviso de comunicar y "Mostrar qué debo decir".
+- Llamadas del ATC sin responder.
+- Respuestas a avisos de tráfico: correctas o incorrectas.
+
+Estos datos también suman o restan en la evaluación general.
+
+### 5. Tráfico coherente en el mapa
+- Las aeronaves en rodaje circulan en el sentido correcto de la calle de rodaje, hacia la pista en uso o desde ella. No circulan en contra de quien sale.
+- Las que aterrizan lo hacen en la pista en uso y en la misma dirección que el circuito.
+- Las que salen despegan en la dirección de la pista en uso.
+- Las aeronaves llegan, aterrizan y salen de la pista aunque el alumno esté en la frecuencia de Ground:
+  - se ven en el mapa;
+  - no se oyen, porque hablan en Torre.
+- En Ground, se oye a las que ya aterrizaron cuando piden rodaje a la rampa.
+
+### 6. El acelerador también acelera el tráfico
+- El botón 1x / 5x / 10x acelera por igual al avión propio y a todas las demás aeronaves.
+
+### 7. Comunicaciones más rápidas
+- Controlador: aprox. 60% más rápido que la voz normal. Hoy es 30%.
+- Pilotos de tráfico: entre 25% y 45% más rápidos, cada uno con un ritmo propio.
+- Pausas entre transmisiones más cortas.
 - El ATIS/AWOS mantiene un ritmo claro para poder copiarlo.
 
-### 5. Avión más rápido
-- A velocidad normal, el avión avanza 3 veces más rápido que hoy.
-- Un botón visible de velocidad sobre el mapa cambia entre 1x, 5x y 10x.
+### 8. Mapa sin salirse de la sesión
+- Al arrastrar el mapa, la pantalla ya no intenta volver a la página anterior.
+- El gesto de volver con deslizamiento queda desactivado durante la sesión.
+- Para salir se usa el botón ✕, que pide confirmación.
 
-### 6. Frecuencia equivocada, como en la vida real
-- **Frecuencia de otra estación** (ej.: llamas a Ground en la frecuencia de Torre): esa estación te responde con voz, por ejemplo: "Cessna 428AE, this is Van Nuys Tower, contact Ground on 121.7".
-- **Frecuencia que no es de ninguna estación:** nadie responde, solo silencio.
-- En el modo guiado, el instructor explica después en español qué pasó.
-
-### 7. Tráfico en el mapa
-- Las aeronaves que se oyen en la frecuencia aparecen en el mapa con su matrícula.
-- Su posición coincide con lo que reportan:
-  - en rodaje;
-  - en el circuito;
-  - llegando a 10 millas;
-  - saliendo.
-- Cuando una aeronave transmite, su ícono se resalta.
-- Al terminar su maniobra, desaparece.
-
-### 8. Cantidad de tráfico a elegir
-- En el briefing, antes de iniciar, se elige el nivel de tráfico:
-  - Sin tráfico.
-  - Poco.
-  - Medio.
-  - Mucho.
-- Viene preseleccionado según la experiencia del alumno: poco en las primeras sesiones y más después.
+### 9. Revisión tras la actualización a SDK 58
+- Se revisa todo el panel de administrador: inicio de sesión, videos, subida de videos, códigos de acceso y cualquier otra pantalla.
+- Se revisa el Entrenador ATC completo: aeropuertos, briefing, cartas, sesión, radio, informe e historial.
+- Se corrige cualquier fallo que aparezca.
 
 ## Flujo del usuario
-1. **Repasos:** el alumno abre un video desde el botón "Repasos", bloquea el teléfono y lo sigue escuchando. Lo pausa o lo continúa desde la pantalla bloqueada.
-2. **Briefing ATC:** elige el escenario y el nivel de tráfico, y luego inicia la sesión.
-3. **Sesión:**
-   - Ve otras aeronaves en el mapa y las oye en la frecuencia.
-   - Si llama en una frecuencia de otra estación, esa estación lo corrige. Si llama en una frecuencia vacía, no hay respuesta.
-   - Cambia de frecuencia y el audio anterior se corta al instante.
-   - Acelera el avión con el botón de velocidad cuando quiere avanzar.
+1. El alumno elige el aeropuerto, el escenario y el nivel de tráfico en el briefing.
+2. En Ground pide rodaje y ve aterrizar y salir aviones en el mapa, en el sentido correcto.
+3. Si no responde a tiempo y otra aeronave habla, el ATC le pregunta "did you copy?". Si sigue sin responder, le pide estar atento.
+4. En Torre recibe un aviso de tráfico, lo busca en el mapa y responde "traffic in sight" o "looking for traffic".
+5. Con tráfico alto, a veces el ATC le dice "standby" antes de atenderlo.
+6. Usa 5x o 10x para avanzar, y todo el tráfico se acelera igual.
+7. Al terminar, el informe muestra la sección "Uso de la radio" con sus errores y aciertos.
 
 ## Sensación de UI/UX
 - Se mantienen el estilo actual y la interfaz en español.
-- Los controles de la pantalla bloqueada son los nativos del teléfono.
-- El selector de tráfico usa cuatro opciones claras en el briefing.
-- El botón de velocidad es compacto, va sobre el mapa y muestra la velocidad actual (1x / 5x / 10x).
-- Los íconos de tráfico se distinguen del avión propio por color y llevan la matrícula al lado.
+- La aeronave del aviso de tráfico parpadea brevemente en el mapa.
+- La sección "Uso de la radio" del informe usa contadores claros, con color verde para lo correcto y naranja o rojo para lo incorrecto.
 
 ## Fases de implementación
 - **Fase 1 (MVP, se construye ahora):** todo lo descrito arriba.
 - **Fase 2:**
-  - El ATC puede pedir "standby" o que el alumno espere.
-  - El ATC avisa al alumno del tráfico cercano.
+  - El ATC da instrucciones de separación: "extend downwind", "make a 360", "follow the Skyhawk".
+  - El alumno debe cumplirlas.
 - **Fase 3:**
-  - Estadísticas de frecuencias equivocadas, de veces que pisó la frecuencia y de veces que usó la sugerencia.
-  - Más aeropuertos y escenarios.
+  - Historial de progreso de los errores de radio a lo largo de las sesiones.
+  - Más aeropuertos y escenarios, incluidos Clase C y B.
 
 ## Supuestos
-- **Requiere build nuevo:** el audio en segundo plano y los controles en la pantalla bloqueada solo funcionan en una versión nueva de la app, generada con Publish. No funcionan en Expo Go ni en la vista web.
-- **Alcance de "Repasos":** el segundo plano aplica solo a los videos de "Repasos". El resto de los videos y el Listening Test no cambian.
-- **Datos para revisión de tiendas:** se declara el permiso de reproducción en segundo plano que piden Apple y Google.
-- **Velocidad de las voces:**
-  - Controlador: aprox. 30% más rápido que la voz normal, hoy es 18%.
-  - Pilotos de tráfico: entre 5% y 20% más rápidos, cada uno con un ritmo distinto.
-- **Estación equivocada:** responde con su propia voz y nombre real (ej.: "Van Nuys Tower" o "State Ground"). La respuesta no hace avanzar los pasos del ejercicio.
-- **En KVTA (sin torre):** una llamada en la frecuencia de Approach la responde Columbus Approach. Una llamada en una frecuencia vacía no tiene respuesta.
-- **Tráfico en el mapa:**
-  - Es aproximado y solo de ambiente.
-  - Las posiciones salen de rutas predefinidas que coinciden con lo que cada aeronave dice.
-  - No cambia las instrucciones que recibe el alumno.
-- **Nivel "Sin tráfico":** desactiva tanto las voces como los íconos del tráfico.
-- **Velocidad 1x:** equivale a 3 veces la velocidad actual. 10x es 10 veces esa nueva base.
-- **Simulador clásico:** no se modifica.
+- **Avisos de tráfico:**
+  - Solo en escenarios con torre.
+  - Como máximo uno o dos por sesión. Ninguno con "Sin tráfico".
+  - En el modo evaluación también se califican, pero sin explicación del instructor.
+- **"Standby":** retrasa la respuesta del ATC entre 5 y 10 s. No cambia el resultado del paso.
+- **Llamada sin responder:**
+  - Se considera así si el alumno no responde después de que otra aeronave transmite, o tras unos 25 s.
+  - La llamada de atención llega tras un segundo intervalo similar sin respuesta.
+- **Aeronaves en el mapa sin voz:** las que están en Torre se muestran estando en Ground, pero no se oyen. Al cambiar a Torre se oyen las nuevas transmisiones.
+- **Tráfico y alumno:** el tráfico es de ambiente y no bloquea la pista ni la ruta del alumno.
+- **Velocidad de las voces:** si a 60% alguna voz suena distorsionada, se baja hasta el punto más rápido que siga siendo entendible.
+- **Informe:** los datos de radio se guardan junto a cada sesión y también aparecen en el historial.
+- **Revisión SDK 58:** abarca solo el panel de administrador y el Entrenador ATC. El simulador clásico no se modifica.

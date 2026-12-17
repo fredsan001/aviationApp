@@ -57,6 +57,11 @@ export default function History() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowName} numberOfLines={1}>{r.scenario_name}</Text>
                 <Text style={styles.rowMeta}>{new Date(r.created_at).toLocaleDateString()} · {r.duration_s}s · {r.mode === 'guided' ? 'Guiado' : 'Evaluación'}</Text>
+                {!!r.radio && (
+                  <Text style={styles.rowMeta}>
+                    Radio: {r.radio.wrong_freq?.length || 0} frec. incorrecta · {r.radio.busy_tx || 0} ocupada · {r.radio.unanswered || 0} sin responder
+                  </Text>
+                )}
                 {r.debrief_status !== 'ready' && <Text style={styles.rowUnavail}>Evaluación no disponible</Text>}
               </View>
               <Ionicons name="chevron-forward" size={20} color={C.dim} />

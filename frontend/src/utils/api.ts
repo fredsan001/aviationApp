@@ -398,8 +398,20 @@ export const apiService = {
     const response = await api.get(`/atc/trainer/airports/${icao}/pack`);
     return response.data;
   },
-  atcTrainerTraffic: async (sid: string, frequency: string, chain = false) => {
-    const response = await api.get(`/atc/trainer/sessions/${sid}/traffic`, { params: { frequency, chain }, timeout: 60000 });
+  atcTrainerTraffic: async (sid: string, frequency: string, chain = false, silent = false) => {
+    const response = await api.get(`/atc/trainer/sessions/${sid}/traffic`, { params: { frequency, chain, silent }, timeout: 60000 });
+    return response.data;
+  },
+  atcTrainerAdvisory: async (sid: string, data: { own: any; target: any }) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/advisory`, data, { timeout: 60000 });
+    return response.data;
+  },
+  atcTrainerNudge: async (sid: string, level: number, repeat_text?: string) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/nudge`, { level, repeat_text }, { timeout: 60000 });
+    return response.data;
+  },
+  atcTrainerStat: async (sid: string, event: string) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/stat`, { event });
     return response.data;
   },
   atcTrainerChartUrl: (name: string) => `${API_URL}/api/atc/trainer/chart/${encodeURIComponent(name)}`,

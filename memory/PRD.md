@@ -179,3 +179,10 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 ## Iteración 21 (Fix vista previa embebida en Emergent tras SDK 58)
 - Causa: CorsMiddleware de Expo CLI 58 rechazaba Origin https://app.emergent.sh.
 - Fix: `expo.extra.router.headOrigin = "https://app.emergent.sh"` en app.json (no tocar). Verificado (iteration_19).
+
+## Iteración 22 (ATC atento, tráfico coherente, informe "Uso de la radio")
+- Backend: `POST /sessions/{id}/advisory` (aviso de tráfico con reloj/millas/rumbo/altitud; pending_advisory evaluado en el siguiente transmit), `POST /nudge` (level1 "did you copy?"/repetición, level2 "monitor the frequency…"), `POST /stat` (busy_tx|hint_shown|phrase_shown). `radio_stats` en sesión → `radio` en attempt/debrief/history; ajuste de nota `_radio_adjust`.
+- Standby/"hold your request" con probabilidad por nivel (none 0, low .08, medium .22, high .4), retraso 5–10 s.
+- Tráfico: `silent=true` para aeronaves de Torre visibles en Ground sin voz; tráfico usa reloj simulado (1x/5x/10x × base 3).
+- Voces: ATC 1.60 (TTS 1.2 + atempo), pilotos 1.25–1.45, pausas más cortas (cache v3).
+- Sesión: swipe-back desactivado (Stack.Screen gestureEnabled false), BackHandler confirma salida, PanResponder del mapa no cede el gesto.

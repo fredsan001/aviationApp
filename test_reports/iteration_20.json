@@ -1,0 +1,59 @@
+{
+  "summary": "Attentive ATC features + SDK 58 regression. Backend: new pytest suite test_iteration20_attentive_atc.py 14/14 PASS (advisory text clock/miles/direction/type/alt, 400 on KVTA CTAF and traffic 'none', 'looking for traffic' -> advisory_reply + guided instructor, wrong reply -> advisory correct=false + normal LLM reply + instructor note, nudge L1 'did you copy?'/L2 'monitor the frequency, I've called you twice' + unanswered++, 400 on CTAF, stat busy_tx/hint_shown/phrase_shown + unknown 400 + 404, wrong-frequency on 121.700 -> radio_stats.wrong_freq, finish/debrief/history contain radio, standby never on 'none' (0/6) and 2/6 on 'high' with delay 5000-10000, silent Tower traffic returns path+type, no audio, <3s). Regression test_iteration18 + test_deployment_regression 30/30 PASS. Voice audio present for advisory/nudge/traffic (ElevenLabs live). Frontend (390x844 web): admin login + all 8 admin screens render with no page errors; access code create via UI works; ATC airports(3) -> KVNY scenario -> briefing with 4 charts, chart viewer opens/closes, traffic chips none/low/medium/high; session speed button cycles 5x/10x/1x; on Ground 121.700 with Mucho, traffic icons appear in ~12 s and both /traffic?frequency=121.700 (audible) and /traffic?frequency=119.300&silent=true requests fire; 'hold your request' standby observed then real taxi reply; busy-frequency warning shown; map drag pans 150px and stays in session; nudges L1 (~32 s) and L2 (~62 s) appear in logs; Terminar -> debrief shows 'Uso de la radio' with wrong freq (134.050); history shows 'Radio:' line. FAILED on web: X (close) button does nothing - Alert.alert is a no-op in react-native-web, so no confirmation is shown and user cannot exit via X in web preview (native is fine).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/atc/trainer/sessions/{id}/nudge", "issue": "Each nudge does $inc radio_stats.unanswered, so one ignored instruction that gets L1 + L2 nudges counts as 2 unanswered calls (-8 score). Consider counting only once per ignored instruction (e.g. only on level 1, or only on level 2)."},
+      {"endpoint": "POST /api/atc/trainer/sessions/{id}/nudge + /advisory", "issue": "Nudge/advisory text always use the full callsign ('Cessna November four two eight Alpha Echo') even after ATC has already abbreviated it ('Cessna four two eight Alpha Echo') in the LLM replies - inconsistent phraseology."},
+      {"endpoint": "POST /advisory, /nudge, /stat", "issue": "No check for session complete (transmit rejects complete sessions with 400; these still mutate a finished session). Max 2 advisories/session is enforced client-side only."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Session close (X) button", "issue": "confirmExit uses Alert.alert with 3 buttons; react-native-web Alert.alert is a no-op, so tapping X on web preview shows nothing and stays in the session (verified: no dialog, URL unchanged). Same web no-op affects promptFinishReady ('Vuelo completado') and the debrief 'unavailable' Alert (doFinish never resets finishing in that branch -> spinner forever on web). Use a custom in-app Modal (or Platform.OS==='web' window.confirm fallback like profile.tsx/videos.tsx do). Reference: /app/frontend/app/student/atc/session.tsx:501-507, 388-393, 488-491", "testID": "atc-close-btn", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "ATC session", "issues": [
+        "Touch targets below 44pt: X close button (iconBtn padding 6 + 22 icon = ~34px), Terminar (paddingVertical 8 ~35px), Pausa (minHeight 36). Reference session.tsx:810-813",
+        "Logs panel: the busy/radio caption bar overlays the bottom of the communications list (last INSTRUCTOR card text hidden behind caption).",
+        "With traffic 'Mucho' the frequency was busy for ~20 s continuously; 3 consecutive send attempts were rejected with 'Frecuencia ocupada'. Also ambient traffic may start right after an ATC instruction to the student, which then immediately triggers the 'did you copy?' nudge (trafficSpoke rule) while the student is still typing. Suggest: hold ambient traffic for ~8-10 s while awaitRef (pending readback) is fresh, and suppress nudges while the text input is non-empty/focused."
+      ]}
+    ],
+    "react_native_issues": [
+      {"component": "Stack.Screen gestureEnabled", "issue": "gestureEnabled:false is set only inside the session screen render, which is after the early return for the loading state, so swipe-back is enabled while the session loads. Also set options={{ gestureEnabled: false }} for atc/session in /app/frontend/app/student/_layout.tsx:53. Reference: /app/frontend/app/student/atc/session.tsx:510,538"},
+      {"component": "Landing TextInput", "issue": "Console warning 'A component is changing a controlled input to be uncontrolled' on landing/admin login (value becomes undefined). Reference: /app/frontend/app/index.tsx (~line 393-444)"}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration20_attentive_atc.py",
+    "/app/backend/tests/manual_audio_check_iter20.py",
+    "/app/test_reports/pytest/pytest_iter20.xml"
+  ],
+  "action_items": [
+    "HIGH: Replace Alert.alert in session.tsx confirmExit / promptFinishReady / finish-unavailable with a cross-platform in-app Modal (or web window.confirm fallback) so X confirmation works in web preview; reset finishing state in the 'unavailable' branch.",
+    "Increase touch targets of X / Terminar / Pausa to >=44pt (hitSlop or minHeight 44).",
+    "Add gestureEnabled:false for atc/session in student/_layout.tsx so swipe-back is disabled during the loading state too.",
+    "Decide unanswered counting: L1+L2 nudges for one instruction currently count 2 unanswered.",
+    "Optional: delay ambient traffic / suppress nudge while the student is typing a readback; keep abbreviated callsign in nudge/advisory once ATC abbreviated it.",
+    "Fix controlled->uncontrolled TextInput warning on landing page."
+  ],
+  "critical_code_review_comments": [
+    "session.tsx is 884 lines and atc_trainer.py is 1003 lines (>700) - split (e.g. hooks useAmbientTraffic/useAdvisories/useNudges; backend radio_stats/advisory module).",
+    "Advisory reply keyword check is substring based ('looking for', 'in sight') - e.g. 'looking for parking' would count as correct; acceptable for MVP.",
+    "Session close X and Terminar buttons lacked testIDs - added atc-close-btn / atc-finish-btn. Admin codes FAB/create lacked testIDs - added admin-codes-fab / admin-create-code-btn. Most admin screens still have no testIDs.",
+    "No deprecated expo packages found (expo-av / expo-barcode-scanner / expo-background-fetch not used); audio uses expo-audio."
+  ],
+  "updated_files": [
+    "/app/frontend/app/student/atc/session.tsx (added testID atc-close-btn, atc-finish-btn, accessibilityLabel on X)",
+    "/app/frontend/app/admin/codes.tsx (added testID admin-codes-fab, admin-create-code-btn)",
+    "/app/backend/tests/test_iteration20_attentive_atc.py (new)",
+    "/app/backend/tests/manual_audio_check_iter20.py (new, manual script)"
+  ],
+  "success_rate": {"backend": "100% (44/44 incl. regression)", "frontend": "~92% (X confirmation fails on web; all other requested flows pass)"},
+  "seed_data_creation": "Pytest-created TEST sessions/attempts deleted by id. Admin UI-created code TESTIT20 ('TEST_Iter20 Client') deleted by id. UI runs left ~4 AEROREVIEW sessions in atc_sessions_v2 and 1 finished attempt ('Rodaje y Despegue — Clase D', score 27) in AEROREVIEW history (demo account).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin login on web: click text 'Administrador' on landing, fill input[placeholder='Contraseña Admin'] with password from test_credentials, click 'Entrar como Admin' (Enter key is unreliable). ATC flow testIDs: atc-airport-KVNY -> atc-scenario-vfr_departure_classd -> atc-traffic-high -> atc-start-btn; session: atc-nav-radio, atc-key-<d>, atc-swap-btn, atc-nav-mapa, atc-nav-logs, atc-msg-input, atc-send-btn, atc-finish-btn, atc-close-btn. atc-radio-caption only exists when there is something to show. Session starts on a random unused frequency, so the first transmit without tuning records a wrong_freq. Nudges fire ~32 s and ~62 s after an unanswered ATC instruction. Traffic icons appear ~12 s after tuning 121.700 with Mucho; silent Tower traffic request is /traffic?frequency=119.300&silent=true. Backend test file reads EXPO_PUBLIC_BACKEND_URL from frontend/.env; older test_iteration18 needs EXPO_BACKEND_URL env var exported.",
+  "rca_of_issue": "X button on web: react-native-web implements Alert.alert as an empty function, so confirmExit() renders nothing. Reproduce: start any ATC session in the web preview, tap X -> nothing happens. Fix: in-app Modal for confirmations (works on native + web)."
+}

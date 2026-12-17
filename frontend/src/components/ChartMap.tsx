@@ -80,6 +80,9 @@ export default function ChartMap({ layers = [], aircraft, traffic = [], runways 
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
+      // Keep the gesture: dragging the map must never hand over to navigation (swipe back)
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: (e) => {
         const t = e.nativeEvent.touches;
         last.current = { x: t[0].pageX, y: t[0].pageY, dist: null };

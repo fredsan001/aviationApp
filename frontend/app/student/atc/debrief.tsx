@@ -100,6 +100,23 @@ export default function Debrief() {
               <Metric label="Transmisiones" value={fmt(data.metrics?.transmissions)} />
             </View>
 
+            {/* Radio usage */}
+            {data.radio && (
+              <>
+                <Text style={styles.sectionTitle}>Uso de la radio</Text>
+                <View testID="atc-radio-usage" style={styles.dimCard}>
+                  <RadioRow label="Llamadas en frecuencia incorrecta" n={data.radio.wrong_freq?.length || 0}
+                    extra={(data.radio.wrong_freq || []).length ? `(${[...new Set(data.radio.wrong_freq)].join(', ')})` : ''} />
+                  <RadioRow label="Transmisiones con la frecuencia ocupada" n={data.radio.busy_tx || 0} />
+                  <RadioRow label="Avisos de comunicar recibidos" n={data.radio.hint_shown || 0} warn />
+                  <RadioRow label="Veces que usaste 'Mostrar qué debo decir'" n={data.radio.phrase_shown || 0} warn />
+                  <RadioRow label="Llamadas del ATC sin responder" n={data.radio.unanswered || 0} />
+                  <RadioRow label="Avisos de tráfico respondidos bien" n={data.radio.advisories_ok || 0} good />
+                  <RadioRow label="Avisos de tráfico mal o sin responder" n={data.radio.advisories_bad || 0} />
+                </View>
+              </>
+            )}
+
             {/* Recommendations */}
             {(d.recommendations || []).length > 0 && (
               <>
@@ -140,6 +157,18 @@ const fmt = (v: any, suffix = '') => (v === undefined || v === null || v === 'N/
 const Metric = ({ label, value }: { label: string; value: string }) => (
   <View style={styles.metric}><Text style={styles.metricValue}>{value}</Text><Text style={styles.metricLabel}>{label}</Text></View>
 );
+
+const RadioRow = ({ label, n, extra, good, warn }: { label: string; n: number; extra?: string; good?: boolean; warn?: boolean }) => {
+  const color = good ? (n > 0 ? '#4CAF50' : '#8A99AD') : n === 0 ? '#4CAF50' : warn ? '#FF9800' : '#F44336';
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 7, gap: 10 }}>
+      <View style={{ minWidth: 32, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}22` }}>
+        <Text style={{ color, fontWeight: '800', fontSize: 14 }}>{n}</Text>
+      </View>
+      <Text style={{ color: '#E8EEF5', fontSize: 13, flex: 1 }}>{label} {extra ? <Text style={{ color: '#8A99AD' }}>{extra}</Text> : null}</Text>
+    </View>
+  );
+};
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: C.bg },

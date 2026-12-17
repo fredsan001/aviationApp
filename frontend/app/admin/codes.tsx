@@ -421,6 +421,7 @@ export default function ManageAccessCodes() {
       />
 
       <TouchableOpacity
+        testID="admin-codes-fab"
         style={styles.fab}
         onPress={() => setModalVisible(true)}
       >
@@ -471,6 +472,7 @@ export default function ManageAccessCodes() {
 
             <TouchableOpacity
               style={[styles.createButton, creating && styles.createButtonDisabled]}
+              testID="admin-create-code-btn"
               onPress={handleCreate}
               disabled={creating}
             >
