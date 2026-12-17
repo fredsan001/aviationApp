@@ -68,6 +68,11 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "headOrigin": "https://app.emergent.sh"
+      }
     }
   }
 }

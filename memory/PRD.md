@@ -175,3 +175,7 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - Frecuencia equivocada: otra estación responde con voz ("this is Van Nuys Tower, contact Ground on…"), frecuencia vacía = silencio; instructor explica en guiado. Approach: SoCal (KVNY) / Columbus (KOSU, KVTA).
 - Tráfico en el mapa: `TRAFFIC_PATHS` por aeropuerto (taxi/parking/departing/inbound/pattern/overfly); íconos con matrícula, resaltados al transmitir, desaparecen al terminar.
 - Briefing: selector de tráfico (Sin/Poco/Medio/Mucho), preseleccionado por `GET /api/atc/trainer/traffic-level/{code}`.
+
+## Iteración 21 (Fix vista previa embebida en Emergent tras SDK 58)
+- Causa: CorsMiddleware de Expo CLI 58 rechazaba Origin https://app.emergent.sh.
+- Fix: `expo.extra.router.headOrigin = "https://app.emergent.sh"` en app.json (no tocar). Verificado (iteration_19).

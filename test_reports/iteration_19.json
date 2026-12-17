@@ -1,0 +1,23 @@
+{
+  "summary": "Embedded-preview CORS fix verified (Expo SDK 58, app.json expo.extra.router.headOrigin=https://app.emergent.sh). With Origin: https://app.emergent.sh header via curl: / 200 (ACAO echoed https://app.emergent.sh), /student/atc 200, /status 200, entry.bundle 200 (~4MB), entry.map 200, Expo manifest 200, /hot and /message websocket upgrades 101. 'Unauthorized request from https://app.emergent.sh' count stayed at 74 (no new lines). Control: Origin https://evil.example.com is still rejected (500 + log line) so the middleware is active and only the Emergent origin was allowlisted. Playwright: app loaded inside an iframe on a page served at https://app.emergent.sh renders landing with access-code-input (placeholder 'Código de Acceso'); direct load at 390x844 works; AEROREVIEW login -> /student with tabs Videos/ATC Live/Práctica/Perfil; /student/atc lists 3 airports (KVNY, KOSU, KVTA). No page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_19.json"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Fix depends on CorsMiddleware reading exp.extra.router.headOrigin; it is lost if app.json extra.router is removed or if the Emergent host changes. Also note headOrigin is used by expo-router for server/API route origin — fine in dev, verify it does not affect production web export.",
+    "During testing expo was restarted externally once (brief 502s and a one-time 'Port 3000 is unavailable' error in expo.err.log); it recovered and stayed stable afterwards."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (skipped)", "frontend": "100%"},
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Playwright set_extra_http_headers({'Origin': ...}) breaks script loads in Chromium (net::ERR_INVALID_ARGUMENT, forbidden header) -> stuck spinner; this is a test-harness artifact, not an app bug. Use curl with Origin header or an iframe on a routed https://app.emergent.sh page instead. Landing 'Código de Acceso' is a TextInput placeholder (testID access-code-input), not text.",
+  "rca_of_issue": "Expo SDK 58 CorsMiddleware rejects requests whose Origin host is not same-origin/localhost/allowlisted. Emergent iframe origin app.emergent.sh was rejected. Adding extra.router.headOrigin adds its host to allowedHosts; verified working."
+}
