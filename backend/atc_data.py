@@ -457,3 +457,99 @@ def traffic_scripts(ap: dict) -> dict:
                ("pilot", "Looking for traffic, seven one delta.")),
         ],
     }
+
+
+# ---------------------------------------------------------------------------
+# Traffic lifecycle plan (client simulates aircraft; each phase talks on its frequency)
+# ---------------------------------------------------------------------------
+FLEET = [
+    {"cs": "N32V", "type": "Skyhawk", "words": "three two victor", "voice": "p1"},
+    {"cs": "N84T", "type": "Cherokee", "words": "eight four tango", "voice": "p2"},
+    {"cs": "N71D", "type": "Bonanza", "words": "seven one delta", "voice": "p3"},
+    {"cs": "N29K", "type": "Archer", "words": "two niner kilo", "voice": "p4"},
+    {"cs": "N55G", "type": "Cirrus", "words": "five five golf", "voice": "p5"},
+    {"cs": "N16M", "type": "Skyhawk", "words": "one six mike", "voice": "p3"},
+]
+
+_PLAN_PATHS = {
+    "KVNY": {
+        "out": VNY_GROUND_ROUTE[:6],
+        "dep": VNY_GROUND_ROUTE[6:] + [_pt(34.05, -118.485, 3500, 164, 100, "Salida")],
+        "arr": VNY_ARRIVAL_ROUTE[:3] + [
+            _pt(34.2250, -118.4790, 1800, 340, 95, "Mitad viento en cola"),
+            _pt(34.2400, -118.4800, 1600, 250, 85, "Base"),
+            _pt(34.2350, -118.4905, 1300, 164, 75, "Final 16L"),
+            _g(_kvny, 748, 115, 802, 164, 65, "Umbral 16L"),
+            _g(_kvny, 760, 250, 802, 164, 45, "Toma"),
+            _g(_kvny, 775, 330, 802, 164, 15, "Carrera"),
+            _g(_kvny, 700, 335, 802, 270, 10, "Salida de pista D")],
+        "in": [_g(_kvny, 700, 335, 802, 270, 10), _g(_kvny, 600, 335, 802, 270, 10),
+               _g(_kvny, 540, 335, 802, 270, 10, "Espera en D"), _g(_kvny, 500, 338, 802, 270, 10), _g(_kvny, 180, 333, 802, 270, 6, "Rampa")],
+        "mid": 3, "final": 5, "exit": 8, "wait": 2, "conflict": 1,
+    },
+    "KOSU": {
+        "out": OSU_GROUND_ROUTE[:6],
+        "dep": OSU_GROUND_ROUTE[6:] + [_pt(40.10, -83.30, 3500, 267, 100, "Salida")],
+        "arr": OSU_ARRIVAL_ROUTE + [_g(_kosu, 700, 404, 906, 267, 45, "Toma"), _g(_kosu, 470, 414, 906, 267, 15, "Carrera"),
+                                    _g(_kosu, 455, 440, 906, 180, 10, "Salida de pista")],
+        "in": [_g(_kosu, 455, 440, 906, 180, 10), _g(_kosu, 440, 478, 906, 180, 10, "Espera en Alpha"),
+               _g(_kosu, 420, 484, 906, 200, 8), _g(_kosu, 400, 520, 906, 180, 6, "Rampa")],
+        "mid": 3, "final": 5, "exit": 8, "wait": 1, "conflict": 1,
+    },
+    "KVTA": {
+        "out": VTA_PATTERN_ROUTE[:5],
+        "dep": VTA_PATTERN_ROUTE[5:9] + [_pt(40.03, -82.65, 3000, 267, 100, "Salida")],
+        "arr": [_pt(39.88, -82.47, 2500, 0, 110, "10 mi sur")] + VTA_PATTERN_ROUTE[10:16] + [_g(_kvta, 510, 355, 884, 180, 10, "Pista libre")],
+        "in": [_g(_kvta, 510, 355, 884, 180, 10), _g(_kvta, 505, 378, 884, 180, 8, "Espera"), _g(_kvta, 480, 392, 884, 200, 6, "Rampa")],
+        "down": 1, "base": 3, "final": 4, "exit": 6, "wait": 1, "conflict": 1,
+    },
+}
+
+
+def traffic_plan(ap: dict) -> dict:
+    p = _PLAN_PATHS[ap["icao"]]
+    if ap["towered"]:
+        dep_ev = [{"stage": "out", "idx": 0, "key": "dep_gnd", "fac": "Ground"}, {"stage": "hold", "key": "dep_twr", "fac": "Tower"}]
+        arr_ev = [{"stage": "arr", "idx": 0, "key": "arr_twr", "fac": "Tower"}, {"stage": "arr", "idx": p["mid"], "key": "arr_mid", "fac": "Tower"},
+                  {"stage": "arr", "idx": p["exit"] - 1, "key": "arr_exit", "fac": "Tower"}, {"stage": "in", "idx": 0, "key": "arr_gnd", "fac": "Ground"}]
+    else:
+        dep_ev = [{"stage": "out", "idx": 0, "key": "ctaf_taxi", "fac": "CTAF"}, {"stage": "hold", "key": "ctaf_dep", "fac": "CTAF"}]
+        arr_ev = [{"stage": "arr", "idx": 0, "key": "ctaf_in", "fac": "CTAF"}, {"stage": "arr", "idx": p["down"], "key": "ctaf_down", "fac": "CTAF"},
+                  {"stage": "arr", "idx": p["base"], "key": "ctaf_base", "fac": "CTAF"}, {"stage": "arr", "idx": p["final"], "key": "ctaf_final", "fac": "CTAF"},
+                  {"stage": "in", "idx": 0, "key": "ctaf_clear", "fac": "CTAF"}]
+    return {**{k: p[k] for k in ("out", "dep", "arr", "in", "final", "wait", "conflict")},
+            "fleet": FLEET, "dep_events": dep_ev, "arr_events": arr_ev, "center": ap["center"]}
+
+
+def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str) -> list:
+    A, R, L = ap["atc_name"], rwy_words(ap["runway"]), ap["atis_letter"]
+    T, C = ac["type"], ac["words"]
+    t = f"{A} traffic"
+    m = {
+        "dep_gnd": [("pilot", f"{A} Ground, {T} {C}, at the ramp with information {L}, request taxi for VFR departure."),
+                    ("atc", f"{T} {C}, {A} Ground, runway {R}, taxi via Alpha, hold short runway {R}."),
+                    ("pilot", f"Runway {R}, taxi via Alpha, hold short, {C}.")],
+        "dep_twr": [("pilot", f"{A} Tower, {T} {C}, holding short runway {R}, ready for departure."),
+                    ("atc", f"{T} {C}, {A} Tower, runway {R}, cleared for takeoff."),
+                    ("pilot", f"Cleared for takeoff runway {R}, {C}.")],
+        "arr_twr": [("pilot", f"{A} Tower, {T} {C}, ten miles out, two thousand five hundred, inbound for landing with information {L}."),
+                    ("atc", f"{T} {C}, {A} Tower, enter left downwind runway {R}, report midfield."),
+                    ("pilot", f"Left downwind runway {R}, report midfield, {C}.")],
+        "arr_mid": [("pilot", f"{A} Tower, {T} {C}, midfield left downwind."),
+                    ("atc", f"{T} {C}, runway {R}, cleared to land."),
+                    ("pilot", f"Cleared to land runway {R}, {C}.")],
+        "arr_exit": [("atc", f"{T} {C}, turn off when able, contact Ground {gnd_words}."),
+                     ("pilot", f"Ground {gnd_words}, {C}.")],
+        "arr_gnd": [("pilot", f"{A} Ground, {T} {C}, clear of runway {R}, taxi to parking."),
+                    ("atc", f"{T} {C}, give way to the departing traffic on Alpha, then taxi to parking." if give_way
+                     else f"{T} {C}, taxi to parking via Alpha."),
+                    ("pilot", "Give way, then to parking, " + C + "." if give_way else f"Taxi to parking, {C}.")],
+        "ctaf_taxi": [("pilot", f"{t}, {T} {C}, taxiing from the ramp to runway {R}, {A}.")],
+        "ctaf_dep": [("pilot", f"{t}, {T} {C}, departing runway {R}, departing the area, {A}.")],
+        "ctaf_in": [("pilot", f"{t}, {T} {C}, ten miles south, inbound for landing, will enter left downwind runway {R}, {A}.")],
+        "ctaf_down": [("pilot", f"{t}, {T} {C}, left downwind runway {R}, full stop, {A}.")],
+        "ctaf_base": [("pilot", f"{t}, {T} {C}, left base runway {R}, {A}.")],
+        "ctaf_final": [("pilot", f"{t}, {T} {C}, final runway {R}, full stop, {A}.")],
+        "ctaf_clear": [("pilot", f"{t}, {T} {C}, clear of runway {R}, taxiing to the ramp, {A}.")],
+    }
+    return m[key]

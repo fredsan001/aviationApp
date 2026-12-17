@@ -46,3 +46,15 @@ export function routeAt(route: RoutePt[], cum: number[], t: number) {
     label: (f > 0.5 ? b.label : a.label) || '',
   };
 }
+
+/** Distance (m) travelled along the route at time t. */
+export function distAt(route: RoutePt[], cum: number[], t: number) {
+  let d = 0;
+  for (let i = 1; i < route.length; i++) {
+    const seg = distM(route[i - 1], route[i]);
+    if (t >= cum[i]) { d += seg; continue; }
+    const span = cum[i] - cum[i - 1];
+    return d + (span > 0 ? seg * (t - cum[i - 1]) / span : 0);
+  }
+  return d;
+}

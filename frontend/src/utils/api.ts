@@ -402,6 +402,14 @@ export const apiService = {
     const response = await api.get(`/atc/trainer/sessions/${sid}/traffic`, { params: { frequency, chain, silent }, timeout: 60000 });
     return response.data;
   },
+  atcTrainerTrafficPlan: async (sid: string) => {
+    const response = await api.get(`/atc/trainer/sessions/${sid}/traffic-plan`);
+    return response.data;
+  },
+  atcTrainerRadioClip: async (sid: string, data: { key: string; cs: string; give_way?: boolean; dist_nm?: number; cross?: boolean }) => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/radio-clip`, data, { timeout: 60000 });
+    return response.data;
+  },
   atcTrainerAdvisory: async (sid: string, data: { own: any; target: any }) => {
     const response = await api.post(`/atc/trainer/sessions/${sid}/advisory`, data, { timeout: 60000 });
     return response.data;

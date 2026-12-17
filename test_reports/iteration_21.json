@@ -1,0 +1,42 @@
+{
+  "summary": "Traffic lifecycle + per-phase frequencies + instant audio cut on swap. Backend: new pytest test_iteration21_traffic_lifecycle.py 26/26 PASS (traffic-plan for KVNY/KOSU/KVTA with out/dep/arr/in, final/wait/conflict, fleet 6, Ground/Tower events on towered and CTAF on KVTA; KVNY dep climbs out south and landing is southbound; radio-clip for dep_gnd/dep_twr/arr_twr/arr_mid/arr_exit/arr_gnd gives 'Van Nuys Ground/Tower', KOSU 'State Tower', KVTA ctaf_* 'Licking County Traffic'; give_way true/false text differs; unknown key 400; unknown session 404; traffic none returns no audio; static station/atis/empty audio/mpeg, unknown 404). Regression test_iteration20 + test_deployment_regression 22/22 PASS. Frontend at 390x844 on KVNY departure with Mucho traffic: a traffic icon (N32V) is already taxiing up Alpha at t=2.5 s, reaches the hold short and waits, then departs south along 16L and disappears. Arrivals come in from the east and land. On Ground 121.700 only Ground lines (arr_gnd with 'give way') show in Logs as TRÁFICO. On Tower 119.300 only Tower lines (ready for departure / cleared for takeoff / midfield) show. 'Frecuencia ocupada' caption and OCUPADA HUD both appear, and swapping while busy clears them in under 150 ms (HUD shows FREQ). ATIS 118.450 shows 'ATIS en bucle', and swapping away hides it in under 150 ms. Student Ground taxi request gets the correct ATC reply, and the debrief still shows 'Uso de la radio'. FAILED: (1) Arrivals that have taxied in all stack at the exact same wait-point coordinates. There is no spacing in the 'in' stage. While the student sits at the ramp this deadlocks traffic: all 4 slots fill with arrivals parked on top of each other and no departures spawn. Seen in the UI (N71D and N29K drawn at the same spot, 281,444) and in an offline sim (minSep 0 m, 4/4 agents stuck). (2) Opposite-direction conflict on the shared ramp lane when the student is not on it. Once an arrival passes the wait point, a new departure can spawn at the ramp and both use the same segment head-on. Offline sim with student null over 4000 ticks: KVNY 578-603 ticks in conflict, minSep 1 m; KVTA 15-18 ticks, 4 m; KOSU 0-2 ticks.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/atc/trainer/sessions/{id}/radio-clip", "issue": "Key is not checked against the airport type. A towered key on KVTA (e.g. dep_gnd) returns 200 with facility 'Licking County Ground' and 'information ,' (empty ATIS letter). ctaf_* keys on KVNY are also accepted. An unknown cs silently falls back to FLEET[0] (N32V). Suggest 400 for keys that do not match the airport type."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "atcTraffic.stepAgents 'in' stage", "issue": "No queue spacing between taxi-in aircraft (unlike 'out', which uses GAP_M). Several arrivals park at the exact waitS point on top of each other. While the student is at the ramp (studentS=0 makes laneBusy true), arrivals pile up until maxN is reached. Then no departures spawn and traffic freezes until the student taxis. Reference: /app/frontend/src/utils/atcTraffic.ts:91-94, /app/frontend/app/student/atc/session.tsx:269-273", "testID": "atc-traffic-ac", "priority": "HIGH"},
+      {"component": "session.tsx spawn rampFree", "issue": "rampFree only checks 'out' agents and the student. It ignores 'in' agents that have passed the wait point toward the ramp, so a departure spawns at the ramp and taxis head-on against the arriving aircraft on the shared segment (KVNY ramp to A3). Also, an 'in' agent already past waitS does not yield to a newly spawned departure. Reference: /app/frontend/app/student/atc/session.tsx:271, /app/frontend/src/utils/atcTraffic.ts:92", "testID": "atc-traffic-ac", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Session Logs", "issues": ["Logs are built as [...transcript, ...chatter], so TRÁFICO lines always render after every pilot/ATC entry instead of in time order. Example: Tower traffic heard earlier shows up below the student's later Ground exchange. Reference: session.tsx:566"]},
+      {"screen": "Session (any tab)", "issues": ["HOLD_DEFAULT_MS (9 s real time) does not scale with the speed button. At 10x a departure waits about 4.5 simulated minutes at the hold short when nobody hears Tower. Minor."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iteration21_traffic_lifecycle.py", "/app/test_reports/pytest/pytest_iter21.xml", "/tmp/sim/sim.js (offline replica of the spawn loop + stepAgents used to measure separation/head-on)"],
+  "action_items": [
+    "Add queue spacing for the 'in' stage in stepAgents: limit a.s to (other in-agent ahead).s - GAP_M, and use waitS - k*GAP_M for queued aircraft. Also cap waiting arrivals or keep spawning departures/arrivals so traffic never deadlocks while the student sits at the ramp.",
+    "Prevent head-on traffic on the shared ramp segment. In the session.tsx rampFree check, also require !agents.some(a => a.stage==='in' && a.s > plan.d.in[plan.wait]). In stepAgents, make 'out' agents with s < conflictS wait at the ramp while an 'in' agent is past waitS.",
+    "Optional: validate the radio-clip key against towered vs CTAF airports (return 400), and return 400 for an unknown cs.",
+    "Optional: merge transcript and chatter in Logs by timestamp.",
+    "Optional: scale HOLD_DEFAULT_MS by timeScale."
+  ],
+  "critical_code_review_comments": [
+    "swapFreq increments freqToken, stops ATIS/clip players and clears busy synchronously. Verified instant on web. The standby follow-up, nudge and traffic paths all check the token.",
+    "onTrafficEvent drops a phase transmission when the frequency is busy or the student is sending (it is not queued). This is acceptable by design, but some phases will be skipped silently.",
+    "The static loop effect depends on comActive, so the loop player is recreated on every frequency change (native only). This is fine but may produce a short gap.",
+    "session.tsx is 916 lines (>700). Consider extracting the traffic and audio hooks."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration21_traffic_lifecycle.py"],
+  "success_rate": {"backend": "100% (48/48 incl. regression)", "frontend": "~80% (all requested flows pass; traffic separation / no-overlap requirement fails)"},
+  "seed_data_creation": "TEST sessions created by pytest were deleted by id in fixture teardown; a few UI sessions/attempts were created via the AEROREVIEW demo code during UI runs.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The speed button (atc-speed-btn) is only visible on the Mapa tab, so click atc-nav-mapa first. Sequence: 1x -> 5x -> 10x -> 1x. Tune by clicking atc-nav-radio, atc-key-C (.first), the 6 digits, then atc-swap-btn. After a swap, standby holds the previous active frequency, so a second swap returns to it. Debrief section titles are uppercase via CSS, so search case-insensitively. Offline traffic sim: compile with `tsc src/utils/atcTraffic.ts src/utils/atcRoute.ts --outDir /tmp/sim --module commonjs --ignoreConfig`, dump plans to /tmp/sim/plans.json from atc_data.traffic_plan, then run `node /tmp/sim/sim.js KVNY high 4000 <seed> <timeScale> [studentS]`. It reports headOn ticks and minSep for ground aircraft.",
+  "rca_of_issue": "Overlap: stepAgents 'in' branch computes limit = (a.s <= waitS && laneBusy) ? waitS : end, with no check against other 'in' agents, so every queued arrival gets exactly waitS. Head-on: the spawn guard (session.tsx:271) and laneBusy only consider 'out' agents and the student, never 'in' agents already on the ramp-side segment."
+}

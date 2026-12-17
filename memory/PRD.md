@@ -186,3 +186,8 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - Tráfico: `silent=true` para aeronaves de Torre visibles en Ground sin voz; tráfico usa reloj simulado (1x/5x/10x × base 3).
 - Voces: ATC 1.60 (TTS 1.2 + atempo), pilotos 1.25–1.45, pausas más cortas (cache v3).
 - Sesión: swipe-back desactivado (Stack.Screen gestureEnabled false), BackHandler confirma salida, PanResponder del mapa no cede el gesto.
+
+## Iteración 23 (corte inmediato, tráfico con ciclo de vida, sonido LiveATC)
+- `swapFreq` corta sincrónicamente ATIS/clip/timers/busy y sube `freqToken`; toda reproducción asíncrona (respuesta tras standby, avisos, insistencias, tráfico) verifica el token.
+- Tráfico: motor cliente `src/utils/atcTraffic.ts` (out→hold (fila, pista libre)→dep→fuera / arr→pista→salida→in con "give way" en el tramo compartido). Plan: `GET /sessions/{id}/traffic-plan` (`atc_data.traffic_plan`, rutas `_PLAN_PATHS`). Audio por fase: `POST /sessions/{id}/radio-clip` (solo si la frecuencia de esa fase está sintonizada).
+- Sonido: `radioize` con banda 320–2400, nivel/ruido/cortes por distancia, controlador más fuerte, squelch "chhk", heterodino ocasional (high), estática continua `GET /static/{station|atis|empty}` en bucle (nativo).

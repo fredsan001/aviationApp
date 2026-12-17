@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import atc_radio
-from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, TRAFFIC_PATHS, traffic_scripts, rwy_words
+from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, TRAFFIC_PATHS, FLEET, traffic_scripts, traffic_plan, traffic_lines, rwy_words
 
 logger = logging.getLogger(__name__)
 
@@ -857,6 +857,52 @@ def _radio_summary(stats: dict) -> dict:
 def _radio_adjust(r: dict) -> int:
     return (3 * r["advisories_ok"] - 3 * len(r["wrong_freq"]) - 3 * r["busy_tx"] - 2 * r["phrase_shown"]
             - 1 * r["hint_shown"] - 4 * r["unanswered"] - 5 * r["advisories_bad"])
+
+
+class ClipReq(BaseModel):
+    key: str
+    cs: str
+    give_way: bool = False
+    dist_nm: Optional[float] = None
+    cross: bool = False
+
+
+@router.get("/sessions/{session_id}/traffic-plan")
+async def get_traffic_plan(session_id: str):
+    doc = await _get_session(session_id)
+    return traffic_plan(SCENARIOS[doc["scenario_id"]]["airport"])
+
+
+@router.post("/sessions/{session_id}/radio-clip")
+async def radio_clip(session_id: str, req: ClipReq):
+    """Audio for one phase of a simulated aircraft (ambient only)."""
+    doc = await _get_session(session_id)
+    ap = SCENARIOS[doc["scenario_id"]]["airport"]
+    ac = next((f for f in FLEET if f["cs"] == req.cs), FLEET[0])
+    try:
+        lines = traffic_lines(ap, req.key, ac, req.give_way, _freq_words(ap["frequencies"].get("Ground", "")))
+    except KeyError:
+        raise HTTPException(status_code=400, detail="Unknown phase")
+    fac_key = "CTAF" if req.key.startswith("ctaf") else ("Ground" if req.key in ("dep_gnd", "arr_gnd") else "Tower")
+    facility = _station_name(ap, fac_key)
+    audio, ms = (None, 0)
+    if voice_enabled() and doc.get("traffic_level") != "none":
+        audio, ms = await run_in_threadpool(atc_radio.exchange, lines, facility, ac["voice"], req.dist_nm, req.cross)
+    return {"lines": [{"who": w, "text": t} for w, t in lines], "audio_base64": audio,
+            "duration_ms": ms or atc_radio.estimate_ms(lines), "facility": facility, "cs": ac["cs"]}
+
+
+_STATIC = {}
+
+
+@router.get("/static/{kind}")
+async def radio_static(kind: str):
+    from fastapi.responses import Response
+    if kind not in ("station", "atis", "empty"):
+        raise HTTPException(status_code=404, detail="Unknown")
+    if kind not in _STATIC:
+        _STATIC[kind] = await run_in_threadpool(atc_radio.static_loop, kind)
+    return Response(content=_STATIC[kind], media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.post("/stt")

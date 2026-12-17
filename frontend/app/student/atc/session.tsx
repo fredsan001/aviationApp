@@ -7,7 +7,9 @@ import { useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlaye
 import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
-import { routeTimes, routeAt } from '../../../src/utils/atcRoute';
+import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
+import { preparePlan, newAgent, stepAgents, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
+import { API_URL } from '../../../src/utils/api';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -15,7 +17,6 @@ type Panel = 'map' | 'radio' | 'logs';
 const STATUS_COLOR: Record<string, string> = { pending: '#8A99AD', active: '#2196F3', done: '#4CAF50', needs_correction: '#FF9800' };
 const STATUS_ICON: Record<string, any> = { pending: 'ellipse-outline', active: 'radio-button-on', done: 'checkmark-circle', needs_correction: 'alert-circle' };
 // Seconds between ambient transmissions by experience level
-const TRAFFIC_GAP: Record<string, [number, number]> = { low: [40, 60], medium: [20, 30], high: [10, 15] };
 const HINT_AFTER_MS = 12000;
 const BASE_SPEED = 3; // 1x on the speed button = 3x real time
 const SPEEDS = [1, 5, 10];
@@ -65,7 +66,9 @@ export default function Session() {
   const [cardMin, setCardMin] = useState(false);
   const [hint, setHint] = useState(false);
   const [showPhrase, setShowPhrase] = useState(false);
-  const [trafficAc, setTrafficAc] = useState<any[]>([]);
+  const [trafficAc, setTrafficAc] = useState<Agent[]>([]);
+  const freqToken = useRef(0);
+  const staticPlayer = useRef<AudioPlayer | null>(null);
   const [, setTick] = useState(0);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -145,19 +148,6 @@ export default function Session() {
     return () => clearInterval(id);
   }, [sc, timeScale, paused]);
 
-  // Ambient aircraft on the map: advance in real time, disappear when their manoeuvre ends
-  useEffect(() => {
-    if (!trafficAc.length || paused) return;
-    const id = setInterval(() => {
-      const now = Date.now();
-      // Traffic shares the same simulated clock as the student's aircraft (1x / 5x / 10x)
-      setTrafficAc((l) => l.map((a) => ({ ...a, t: a.t + BASE_SPEED * timeScale })).filter((a) => a.t < a.cum[a.cum.length - 1]));
-      void now;
-      setTick((t) => t + 1);
-    }, 1000);
-    return () => clearInterval(id);
-  }, [trafficAc.length, paused, timeScale]);
-
   // ---------- audio helpers
   const lastTrafficEnd = useRef(0);
   const typingRef = useRef(false); typingRef.current = message.trim().length > 0;
@@ -229,55 +219,96 @@ export default function Session() {
   // ---------- ambient traffic on station frequencies
   const level = session?.traffic_level || 'low';
   const stationFreq = !!sc && !onWx && Object.entries(sc.frequencies || {}).some(([k, v]: any) => k !== wxKey && sameFreq(comActive, v));
+  // ---------- ambient traffic: full-life aircraft; each phase is heard only on its own frequency
+  const planRef = useRef<any>(null);
+  const agentsRef = useRef<Agent[]>([]);
+  const studentSRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!stationFreq || paused || !sessionId) return;
-    let alive = true;
-    let timer: any;
-    const gap = TRAFFIC_GAP[level] || TRAFFIC_GAP.low;
-    const schedule = (ms: number) => { timer = setTimeout(fire, ms); };
-    const fire = async () => {
-      if (!alive) return;
-      const b = busyRef.current;
-      if (sendingRef.current || recRef.current || (b && b.until > Date.now())) { schedule(5000); return; }
-      const freq = freqRef.current;
-      try {
-        const r = await apiService.atcTrainerTraffic(sessionId!, freq, level === 'high' && Math.random() < 0.4);
-        const b2 = busyRef.current;
-        if (alive && r.lines?.length && sameFreq(freqRef.current, freq) && !sendingRef.current && !recRef.current && !(b2 && b2.until > Date.now())) {
-          // Play each aircraft's exchange in turn and highlight it on the map while it talks
-          let offset = 0;
-          const now = Date.now();
-          const clips = r.clips || [{ audio_base64: r.audio_base64, duration_ms: r.duration_ms, cs: '' }];
-          clips.forEach((c: any, i: number) => {
-            const at = offset;
-            if (i === 0) playClip(c.audio_base64);
-            else clipTimers.current.push(setTimeout(() => { if (sameFreq(freqRef.current, freq)) playClip(c.audio_base64); }, at));
-            offset += c.duration_ms + 400;
-          });
-          setTrafficAc((list) => {
-            const keep = list.filter((a) => !(r.aircraft || []).some((n: any) => n.cs === a.cs));
-            let off = 0;
-            const add = (r.aircraft || []).map((a: any, i: number) => {
-              const cum = routeTimes(a.path);
-              const total = cum[cum.length - 1] || 1;
-              const d = clips[i]?.duration_ms || 4000;
-              void total;
-              const item = { cs: a.cs, type: a.type, path: a.path, cum, t: 0, hotFrom: now + off, hotUntil: now + off + d };
-              off += d + 400;
-              return item;
-            });
-            return [...keep, ...add];
-          });
-          markBusy(offset, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
-          setChatter((c) => [...c, ...r.lines.map((l: any) => ({ role: 'traffic', who: l.who, text: l.text, facility: r.facility }))].slice(-30));
-        }
-      } catch { /* ignore */ }
-      if (alive) schedule(rand(gap));
-    };
-    schedule(rand([gap[0] / 2, gap[0]]));
-    return () => { alive = false; clearTimeout(timer); };
+    if (!sessionId || level === 'none') return;
+    apiService.atcTrainerTrafficPlan(sessionId).then((p) => { planRef.current = preparePlan(p); }).catch(() => {});
+  }, [sessionId, level]);
+
+  const onTrafficEvent = useCallback(async (ev: TrafficEvent) => {
+    const freq = sc?.frequencies?.[ev.fac];
+    const b = busyRef.current;
+    if (!freq || !sameFreq(freqRef.current, freq) || sendingRef.current || recRef.current || (b && b.until > Date.now())) return;
+    const token = freqToken.current;
+    const c = planRef.current?.center;
+    const dist = c ? Math.hypot((ev.agent.pos.lat - c.lat) * 60, (ev.agent.pos.lon - c.lon) * 60 * Math.cos((c.lat * Math.PI) / 180)) : 2;
+    try {
+      const r = await apiService.atcTrainerRadioClip(sessionId!, { key: ev.key, cs: ev.agent.cs, give_way: !!ev.giveWay, dist_nm: dist,
+        cross: level === 'high' && Math.random() < 0.06 });
+      const b2 = busyRef.current;
+      if (token !== freqToken.current || sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) return;
+      playClip(r.audio_base64);
+      markBusy(r.duration_ms, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
+      const now = Date.now();
+      agentsRef.current = agentsRef.current.map((a) => (a.id === ev.agent.id
+        ? { ...a, hotFrom: now, hotUntil: now + r.duration_ms, holdUntil: a.stage === 'hold' ? now + r.duration_ms + 1500 : a.holdUntil } : a));
+      setChatter((cc) => [...cc, ...r.lines.map((l: any) => ({ role: 'traffic', who: l.who, text: l.text, facility: r.facility }))].slice(-30));
+    } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stationFreq, comActive, paused, sessionId, level]);
+  }, [sc, sessionId, level]);
+
+  useEffect(() => {
+    if (!sc || paused || level === 'none') return;
+    const maxN = { low: 2, medium: 3, high: 4 }[level as 'low'] || 2;
+    const gap: [number, number] = ({ low: [90, 120], medium: [50, 70], high: [25, 40] } as any)[level] || [90, 120];
+    let nextSpawn = Date.now() + 15000;
+    let nextKind: 'dep' | 'arr' = 'arr';
+    const id = setInterval(() => {
+      const plan = planRef.current;
+      if (!plan) return;
+      const now = Date.now();
+      const used = new Set(agentsRef.current.map((a) => a.cs));
+      const free = plan.fleet.filter((f: any) => !used.has(f.cs));
+      // First aircraft: one already taxiing ahead of the student
+      if (!agentsRef.current.length && free.length && !(planRef.current as any).seeded) {
+        (planRef.current as any).seeded = true;
+        agentsRef.current = [newAgent(plan, 'dep', free[0], plan.d.out[plan.d.out.length - 1] * 0.45, true)];
+      } else if (now >= nextSpawn && agentsRef.current.length < maxN && free.length) {
+        const ss = studentSRef.current;
+        const rampFree = rampIsFree(agentsRef.current, plan) && (ss === null || ss > 90);
+        const arrFree = !agentsRef.current.some((a) => a.stage === 'arr' && a.s < 4000);
+        const kind = nextKind === 'dep' && rampFree ? 'dep' : arrFree ? 'arr' : rampFree ? 'dep' : null;
+        if (kind) {
+          agentsRef.current = [...agentsRef.current, newAgent(plan, kind, free[Math.floor(Math.random() * free.length)])];
+          nextKind = kind === 'dep' ? 'arr' : 'dep';
+        }
+        nextSpawn = now + rand(gap);
+      }
+      // A student still parked at the ramp does not block the taxiway (only once moving)
+      const sS = studentSRef.current !== null && studentSRef.current < 5 ? null : studentSRef.current;
+      const r = stepAgents(agentsRef.current, plan, BASE_SPEED * timeScale, now, sS);
+      agentsRef.current = r.agents;
+      r.events.forEach(onTrafficEvent);
+      setTrafficAc(r.agents);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [sc, paused, level, timeScale, onTrafficEvent]);
+
+  // Student's position on the shared taxi-out lane (traffic behind queues behind the student)
+  {
+    const nOut = planRef.current?.out?.length;
+    const onLane = !!sc && !!nOut && (/departure/.test(sc.id || '') || sc.ctaf) && tSec < (cumRef.current[nOut - 1] ?? 0);
+    studentSRef.current = onLane ? distAt(sc.geo_route, cumRef.current, tSec) : null;
+  }
+
+  // Continuous receiver background: soft static on stations, very light on ATIS, open hiss on empty frequencies
+  useEffect(() => {
+    if (isWeb || paused || !sc) return;
+    const kind = onWx ? 'atis' : stationFreq ? 'station' : 'empty';
+    let p: AudioPlayer | null = null;
+    try {
+      p = createAudioPlayer({ uri: `${API_URL}/api/atc/trainer/static/${kind}` });
+      p.loop = true;
+      p.volume = kind === 'empty' ? 0.5 : 0.6;
+      p.play();
+      staticPlayer.current = p;
+    } catch { /* ignore */ }
+    return () => { try { p?.pause(); p?.remove(); } catch {} };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onWx, stationFreq, paused, sc, comActive]);
 
   // ---------- inactivity suggestion (guided mode, pilot's turn)
   const activeObj = objectives.find((o) => o.status === 'active' || o.status === 'needs_correction');
@@ -298,28 +329,6 @@ export default function Session() {
     return () => clearInterval(id);
   }, [session?.mode, paused, activeObj?.say, stepKey]);
 
-  // ---------- visual-only traffic on other frequencies (e.g. Tower arrivals seen while on Ground)
-  const towerFreq = sc?.frequencies?.Tower;
-  useEffect(() => {
-    if (!towerFreq || level === 'none' || paused || !sessionId || sameFreq(comActive, towerFreq)) return;
-    let alive = true;
-    let timer: any;
-    const gap = TRAFFIC_GAP[level] || TRAFFIC_GAP.low;
-    const fire = async () => {
-      try {
-        const r = await apiService.atcTrainerTraffic(sessionId!, towerFreq, false, true);
-        if (alive && r.aircraft?.length) {
-          setTrafficAc((list) => [...list.filter((a) => !r.aircraft.some((n: any) => n.cs === a.cs)),
-            ...r.aircraft.map((a: any) => ({ cs: a.cs, type: a.type, path: a.path, cum: routeTimes(a.path), t: 0, hotFrom: 0, hotUntil: 0 }))]);
-        }
-      } catch { /* ignore */ }
-      if (alive) timer = setTimeout(fire, rand([gap[0] * 1.5, gap[1] * 1.5]));
-    };
-    timer = setTimeout(fire, rand([gap[0] / 3, gap[0] / 2]));
-    return () => { alive = false; clearTimeout(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [towerFreq, level, paused, sessionId, comActive]);
-
   // ---------- traffic advisories from Tower / Approach (max 2 per session)
   const advCount = useRef(0);
   const lastAdv = useRef(0);
@@ -335,18 +344,19 @@ export default function Session() {
       const own = routeAt(sc.geo_route || [], cumRef.current, tSecRef.current);
       const field = sc.airport?.field_elev_ft || 0;
       const nm = (q: any) => Math.hypot((q.lat - own.lat) * 60, (q.lon - own.lon) * 60 * Math.cos((own.lat * Math.PI) / 180));
-      const cand = trafficRef.current.map((a) => ({ a, q: routeAt(a.path, a.cum, a.t) }))
+      const cand = trafficRef.current.map((a) => ({ a, q: a.pos }))
         .find(({ q }) => q.alt > field + 300 && nm(q) > 0.5 && nm(q) < 6);
       if (!cand) return;
       lastAdv.current = Date.now(); advCount.current += 1;
+      const tok = freqToken.current;
       try {
         const r = await apiService.atcTrainerAdvisory(sessionId!, { own: { lat: own.lat, lon: own.lon, hdg: own.hdg, alt: own.alt },
           target: { cs: cand.a.cs, type: cand.a.type, lat: cand.q.lat, lon: cand.q.lon, hdg: cand.q.hdg, alt: cand.q.alt } });
-        if (!sameFreq(freqRef.current, expectedFreq)) return;
+        if (tok !== freqToken.current || !sameFreq(freqRef.current, expectedFreq)) return;
         playClip(r.audio_base64);
         markBusy(r.duration_ms, r.atc, 'atc');
         expectReply(r.atc);
-        setTrafficAc((l) => l.map((a) => (a.cs === r.cs ? { ...a, blinkUntil: Date.now() + 6000 } : a)));
+        agentsRef.current = agentsRef.current.map((a) => (a.cs === r.cs ? { ...a, blinkUntil: Date.now() + 6000 } : a));
         setTranscript((t) => [...t, { role: 'atc', text: r.atc, facility: r.facility }]);
       } catch { /* ignore */ }
     }, 5000);
@@ -365,9 +375,10 @@ export default function Session() {
       if (!(trafficSpoke || Date.now() - w.since > NUDGE_AFTER_MS)) return;
       const level = w.level + 1;
       awaitRef.current = level >= 2 ? null : { since: Date.now() + 60000, level, text: w.text };
+      const tok = freqToken.current;
       try {
         const r = await apiService.atcTrainerNudge(sessionId!, level, w.text);
-        if (!sameFreq(freqRef.current, expectedFreq)) return;
+        if (tok !== freqToken.current || !sameFreq(freqRef.current, expectedFreq)) return;
         playClip(r.audio_base64);
         markBusy(r.duration_ms, r.atc, 'atc');
         if (awaitRef.current) awaitRef.current.since = Date.now() + (r.duration_ms || 2000);
@@ -422,8 +433,9 @@ export default function Session() {
       setObjectives(r.objectives || s.objectives || []);
       setExpectedFreq(s.active_frequency); setExpectedFacility(s.active_facility);
       if (!r.no_response && r.atc) {
+        const tok = freqToken.current;
         const speakReply = () => {
-          if (!sameFreq(freqRef.current, comActive)) return;
+          if (tok !== freqToken.current) return;
           playClip(r.audio_base64);
           markBusy(r.duration_ms || 3000, r.atc, 'atc');
           if (!r.wrong_station) expectReply(r.atc);
@@ -480,6 +492,12 @@ export default function Session() {
       setTimeout(() => setWarn(''), 2500);
       return;
     }
+    // Cut everything on the old frequency in the same instant (ATIS loop, replies, standby follow-ups, traffic)
+    freqToken.current += 1;
+    try { atisPlayer.current?.pause(); atisPlayer.current?.remove(); } catch {}
+    atisPlayer.current = null;
+    stopClip();
+    setBusy(null); busyRef.current = null;
     const prev = comActive;
     setComActive(fmtDigits(stbyDigits));
     setStbyDigits(digitsOf(prev));
@@ -532,9 +550,8 @@ export default function Session() {
   const spd = held ? 0 : g.spd;
   const nowMs = Date.now();
   const trafficLL = trafficAc.map((a) => {
-    const q = routeAt(a.path, a.cum, a.t);
     const blink = nowMs < (a.blinkUntil || 0) && Math.floor(nowMs / 500) % 2 === 0;
-    return { lat: q.lat, lon: q.lon, hdg: q.hdg, label: a.cs, hot: blink || (nowMs >= a.hotFrom && nowMs < a.hotUntil) };
+    return { lat: a.pos.lat, lon: a.pos.lon, hdg: a.pos.hdg, label: a.cs, hot: blink || (nowMs >= a.hotFrom && nowMs < a.hotUntil) };
   });
   const mmss = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
   const atisStep = activeObj?.id === 'atis';

@@ -126,27 +126,56 @@ def _click(rng, level_db=-6.0) -> np.ndarray:
     return c * 10 ** (level_db / 20)
 
 
-def radioize(voice: np.ndarray, rng=None) -> np.ndarray:
-    """Return one keyed transmission: click + static + VHF voice + squelch tail."""
+def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, controller: bool = False) -> np.ndarray:
+    """One keyed transmission, LiveATC-like: squelch 'chhk' + muffled narrow VHF voice + hiss.
+    Far aircraft are weaker, noisier and drop out briefly; the controller is louder and steadier."""
     rng = rng or np.random.default_rng()
     if len(voice) < SR // 10:
         return voice
+    d = 2.0 if dist_nm is None else max(0.0, min(12.0, dist_nm))
     v = voice / (np.max(np.abs(voice)) + 1e-9)
-    v = np.tanh(v * 3.2) / np.tanh(3.2)                       # transmitter saturation
-    v = _bandpass(v)                                           # narrow VHF band
+    v = np.tanh(v * 3.0) / np.tanh(3.0)                        # transmitter saturation
+    v = _bandpass(v, 320, 2400)                                # muffled narrow band
     t = np.arange(len(v)) / SR
-    v *= 1 + 0.2 * np.sin(2 * np.pi * 1.1 * t + rng.uniform(0, 6)) * np.sin(2 * np.pi * 3.1 * t)
-    v *= 10 ** (-12 / 20) / (np.sqrt(np.mean(v ** 2)) + 1e-12)
+    depth = 0.08 if controller else 0.15 + 0.03 * d
+    v *= 1 + depth * np.sin(2 * np.pi * 1.1 * t + rng.uniform(0, 6)) * np.sin(2 * np.pi * 3.1 * t)
+    level_db = -11 if controller else -13 - 0.6 * d
+    v *= 10 ** (level_db / 20) / (np.sqrt(np.mean(v ** 2)) + 1e-12)
+    if not controller and d > 4:                               # brief fades on weak signals
+        for _ in range(int(rng.integers(1, 2 + int(d // 4)))):
+            c = int(rng.integers(0, max(1, len(v) - SR // 8)))
+            w = int(SR * rng.uniform(0.05, 0.12))
+            v[c:c + w] *= np.linspace(1, 0.15, w // 2).tolist() + np.linspace(0.15, 1, w - w // 2).tolist()
     pre, post = int(SR * 0.08), int(SR * 0.06)
     out = np.concatenate([np.zeros(pre), v, np.zeros(post)])
-    out += _noise(len(out), rng, -12 - 16)                     # static ~16 dB under speech
-    out += 10 ** (-40 / 20) * np.sin(2 * np.pi * 120 * np.arange(len(out)) / SR)  # faint hum
-    ck = _click(rng)
-    out[:len(ck)] += ck
-    tail = _noise(int(SR * 0.06), rng, -10) * np.hanning(int(SR * 0.06))
-    out[-len(tail):] += tail
-    out[-len(ck):] += ck
-    return np.tanh(out * 1.2) / np.tanh(1.2)
+    noise_db = (-34 if controller else -31 + 0.9 * d)
+    out += _noise(len(out), rng, noise_db)                     # carrier hiss under the voice
+    out += 10 ** (-42 / 20) * np.sin(2 * np.pi * 120 * np.arange(len(out)) / SR)
+    sq = _noise(int(SR * 0.05), rng, -9) * np.hanning(int(SR * 0.05))   # squelch 'chhk'
+    out[:len(sq)] += sq
+    out[-len(sq):] += sq
+    return np.tanh(out * 1.3) / np.tanh(1.3)
+
+
+def heterodyne(rng=None) -> np.ndarray:
+    """Two stations keying at once: short squeal + garble."""
+    rng = rng or np.random.default_rng()
+    n = int(SR * 0.7)
+    t = np.arange(n) / SR
+    f = 900 + 400 * np.sin(2 * np.pi * 3 * t)
+    sq = 0.35 * np.sin(2 * np.pi * np.cumsum(f) / SR) * np.hanning(n)
+    return np.tanh((sq + _noise(n, rng, -12)) * 1.5)
+
+
+def static_loop(kind: str) -> bytes:
+    """Seamless background loop: station = soft receiver hiss, atis = very light, empty = open-squelch hiss."""
+    rng = np.random.default_rng(7)
+    n = SR * 6
+    lvl = {"station": -36, "atis": -46, "empty": -27}.get(kind, -36)
+    z = _noise(n, rng, lvl)
+    fade = int(SR * 0.3)
+    z[:fade] = z[:fade] * np.linspace(0, 1, fade) + z[-fade:] * np.linspace(1, 0, fade)
+    return _encode(z[:-fade])
 
 
 def bed(seconds: float, rng=None) -> np.ndarray:
@@ -196,14 +225,15 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
             return None, 0
         data = _decode(raw, sp / min(sp, TTS_MAX_SPEED))
         if radio:
-            data = radioize(data)
+            data = radioize(data, controller=role != "atis")
         return base64.b64encode(_encode(data)).decode(), int(len(data) / SR * 1000)
     except Exception as e:
         logger.error(f"ATC speak failed: {e}")
         return None, 0
 
 
-def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1") -> Tuple[Optional[str], int]:
+def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dist_nm: Optional[float] = None,
+             cross: bool = False) -> Tuple[Optional[str], int]:
     """Ambient exchange (several keyed transmissions). Cached on disk by content."""
     def build():
         rng = np.random.default_rng()
@@ -215,11 +245,14 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1") -> 
             raw = _tts(text, vid, sp)
             if not raw:
                 return None
-            parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED)), rng))
+            parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED)), rng, None if who == "atc" else dist_nm, who == "atc"))
             parts.append(bed(0.35, rng))
+        if cross and len(parts) > 2:
+            parts.insert(1, heterodyne(rng))
         return _encode(np.concatenate(parts[:-1]))
     try:
-        mp3 = _cached("v3|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
+        mp3 = _cached(f"v4|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)
