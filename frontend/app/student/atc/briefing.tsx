@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@react-native-vector-icons/ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AudioModule, useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
@@ -30,6 +30,7 @@ export default function Briefing() {
   const [starting, setStarting] = useState(false);
   const [packSaved, setPackSaved] = useState(false);
   const [viewer, setViewer] = useState<{ uri: string; title: string } | null>(null);
+  const [traffic, setTraffic] = useState<'none' | 'low' | 'medium' | 'high'>('low');
   const isWeb = Platform.OS === 'web';
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const testPlayer = useRef<AudioPlayer | null>(null);
@@ -39,6 +40,7 @@ export default function Briefing() {
   useEffect(() => {
     (async () => {
       const pack = icao ? await getPack(icao) : null;
+      if (accessCode) apiService.atcTrainerTrafficLevel(accessCode).then((r) => r?.level && setTraffic(r.level)).catch(() => {});
       setPackSaved(!!pack);
       try {
         const [detail, cfg] = await Promise.all([apiService.atcTrainerScenario(scenarioId!), apiService.atcTrainerConfig()]);
@@ -107,7 +109,7 @@ export default function Briefing() {
       const session = await apiService.atcTrainerCreateSession({
         access_code: accessCode, scenario_id: scenarioId!,
         callsign: callsign.trim().toUpperCase(), aircraft_type: aircraft,
-        mode, text_mode: textMode || isWeb || !voiceEnabled, radio_realism: true,
+        mode, text_mode: textMode || isWeb || !voiceEnabled, radio_realism: true, traffic_level: traffic,
       });
       router.replace({ pathname: '/student/atc/session', params: { sessionId: session.id, scenarioId: scenarioId!, icao: sc.airport_icao } });
     } catch (e: any) {
@@ -194,6 +196,14 @@ export default function Briefing() {
               <Text style={[styles.chipText, mode === 'evaluation' && styles.chipTextActive]}>Evaluación</Text>
             </TouchableOpacity>
           </View>
+          <Text style={styles.label}>Tráfico en la frecuencia</Text>
+          <View style={styles.chipRow}>
+            {TRAFFIC_OPTS.map(([k, l]) => (
+              <TouchableOpacity key={k} testID={`atc-traffic-${k}`} style={[styles.chip, traffic === k && styles.chipActive]} onPress={() => setTraffic(k)}>
+                <Text style={[styles.chipText, traffic === k && styles.chipTextActive]}>{l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
         </Section>
 
         <Section title="Audio y micrófono">
@@ -247,6 +257,7 @@ export default function Briefing() {
 
 const CHART_ICON: Record<string, any> = { sectional: 'map-outline', airport_diagram: 'grid-outline', aerial: 'image-outline', approach: 'trending-down-outline', tac: 'map-outline' };
 const CHART_NAME: Record<string, string> = { sectional: 'Seccional', airport_diagram: 'Diagrama del aeropuerto', aerial: 'Aeropuerto (vista aérea)', approach: 'Aproximación', tac: 'Área terminal (TAC)' };
+const TRAFFIC_OPTS: ['none' | 'low' | 'medium' | 'high', string][] = [['none', 'Sin tráfico'], ['low', 'Poco'], ['medium', 'Medio'], ['high', 'Mucho']];
 const CHART_ORDER = ['sectional', 'tac', 'airport_diagram', 'aerial', 'approach'];
 
 const Section = ({ title, children }: any) => (

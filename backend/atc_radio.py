@@ -35,9 +35,13 @@ VOICES = {
     "p1": "ErXwobaYiN019PkySvjV",        # Antoni
     "p2": "VR6AewLTigWG4xSOukaG",        # Arnold
     "p3": "yoZ06aMxZJJ28mfd3POQ",        # Sam
+    "p4": "TX3LPaxmHKxFdv7VOQHJ",        # Liam
+    "p5": "pqHfZKP75CvOlQylNhV4",        # Bill
 }
 MODEL = "eleven_multilingual_v2"
-SPEED = {"atc": 1.18, "pilot": 1.0, "atis": 0.95}
+SPEED = {"atc": 1.30, "pilot": 1.0, "atis": 0.95,
+         "p1": 1.05, "p2": 1.12, "p3": 1.20, "p4": 1.08, "p5": 1.16}
+TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
 
 
 def eleven_key() -> Optional[str]:
@@ -57,13 +61,14 @@ def voice_for_facility(facility: str) -> str:
 
 
 # ---------------------------------------------------------------- codec
-def _decode(mp3: bytes) -> np.ndarray:
+def _decode(mp3: bytes, tempo: float = 1.0) -> np.ndarray:
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
         f.write(mp3)
         src = f.name
     dst = src + ".wav"
     try:
-        subprocess.run([FFMPEG, "-v", "error", "-i", src, "-ac", "1", "-ar", str(SR), "-acodec", "pcm_s16le", "-y", dst],
+        af = ["-filter:a", f"atempo={tempo:.3f}"] if abs(tempo - 1) > 0.01 else []
+        subprocess.run([FFMPEG, "-v", "error", "-i", src, *af, "-ac", "1", "-ar", str(SR), "-acodec", "pcm_s16le", "-y", dst],
                        check=True, capture_output=True)
         with wave.open(dst, "rb") as w:
             return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float64) / 32768.0
@@ -160,7 +165,7 @@ def _tts(text: str, voice_id: str, speed: float) -> Optional[bytes]:
     kwargs = dict(stability=0.5, similarity_boost=0.8, style=0.0, use_speaker_boost=True)
     try:
         it = client.text_to_speech.convert(text=text, voice_id=voice_id, model_id=MODEL,
-                                           voice_settings=VoiceSettings(speed=speed, **kwargs))
+                                           voice_settings=VoiceSettings(speed=min(speed, TTS_MAX_SPEED), **kwargs))
         return b"".join(it)
     except Exception as e:  # speed unsupported -> plain voice
         logger.warning(f"TTS with speed failed ({e}); retrying without speed")
@@ -185,10 +190,11 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
     """Single transmission -> (base64 mp3, duration ms)."""
     try:
         vid = VOICES["atis"] if role == "atis" else voice_for_facility(facility)
-        raw = _tts(text, vid, SPEED.get(role, 1.0))
+        sp = SPEED.get(role, 1.0)
+        raw = _tts(text, vid, sp)
         if not raw:
             return None, 0
-        data = _decode(raw)
+        data = _decode(raw, sp / min(sp, TTS_MAX_SPEED))
         if radio:
             data = radioize(data)
         return base64.b64encode(_encode(data)).decode(), int(len(data) / SR * 1000)
@@ -197,21 +203,23 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
         return None, 0
 
 
-def exchange(lines: List[Tuple[str, str]], facility: str) -> Tuple[Optional[str], int]:
+def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1") -> Tuple[Optional[str], int]:
     """Ambient exchange (several keyed transmissions). Cached on disk by content."""
     def build():
         rng = np.random.default_rng()
         parts = []
         for who, text in lines:
-            vid = voice_for_facility(facility) if who == "atc" else VOICES.get(who, VOICES["p1"])
-            raw = _tts(text, vid, SPEED["atc"] if who == "atc" else SPEED["pilot"])
+            key = "atc" if who == "atc" else voice
+            vid = voice_for_facility(facility) if who == "atc" else VOICES.get(voice, VOICES["p1"])
+            sp = SPEED.get(key, 1.0)
+            raw = _tts(text, vid, sp)
             if not raw:
                 return None
-            parts.append(radioize(_decode(raw), rng))
+            parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED)), rng))
             parts.append(bed(0.7, rng))
         return _encode(np.concatenate(parts[:-1]))
     try:
-        mp3 = _cached(facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached("v2|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)

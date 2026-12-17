@@ -10,7 +10,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@react-native-vector-icons/ionicons';
 import { router } from 'expo-router';
 import { VideoView, useVideoPlayer, VideoPlayer } from 'expo-video';
 import { setAudioModeAsync } from 'expo-audio';
@@ -35,10 +35,19 @@ interface ReviewVideoItemProps {
   isAutoMode: boolean;
   onEnd: () => void;
   registerPlayer: (id: string, player: VideoPlayer | null) => void;
+  title: string;
 }
 
-const ReviewVideoItem = ({ videoUrl, videoId, isActive, isPlaying, isAutoMode, onEnd, registerPlayer }: ReviewVideoItemProps) => {
-  const player = useVideoPlayer(videoUrl);
+const ReviewVideoItem = ({ videoUrl, videoId, isActive, isPlaying, isAutoMode, onEnd, registerPlayer, title }: ReviewVideoItemProps) => {
+  // Repasos keep playing with the app in background / screen locked, with lock-screen controls
+  const player = useVideoPlayer({ uri: videoUrl, metadata: { title, artist: 'AeroEnglish · Repasos' } }, (p) => {
+    p.staysActiveInBackground = true;
+  });
+
+  // Only the active video owns the lock-screen / notification controls
+  useEffect(() => {
+    player.showNowPlayingNotification = isActive;
+  }, [isActive, player]);
 
   useEffect(() => {
     registerPlayer(videoId, player);
@@ -207,6 +216,7 @@ export default function ReviewScreen() {
               isAutoMode={isAutoMode}
               onEnd={handleVideoEnd}
               registerPlayer={registerPlayer}
+              title={item.title}
             />
           ) : (
             <video

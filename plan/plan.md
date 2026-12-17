@@ -1,125 +1,101 @@
-# Entrenador ATC — Más aeropuertos, cartas sin conexión y radio más realista
+# Repasos en segundo plano y radio ATC más realista
 
-Mejora de la sesión guiada del Entrenador ATC: instrucciones paso a paso, ATIS que se escucha solo al sintonizarlo, tráfico de radio simulado, rodaje sobre la carta, nuevos aeropuertos (KOSU y KVTA no controlado), cartas en mejor resolución guardadas en el teléfono y voz del ATC con sonido de radio real.
-El objetivo es que el alumno practique el flujo real de radio: sintonizar, escuchar, esperar su turno y comunicar.
+Los videos del botón "Repasos" siguen sonando con la app cerrada o la pantalla bloqueada, y se pueden pausar o continuar desde ahí.
+En el Entrenador ATC: el audio se corta bien al cambiar de frecuencia, las voces son más rápidas, el avión avanza más rápido, la frecuencia equivocada se maneja como en la vida real y el tráfico se ve en el mapa.
 
 ## Para quién
-Alumnos piloto hispanohablantes que practican fraseología ATC en inglés, tanto en aeropuertos con torre (KVNY, KOSU) como sin torre (KVTA).
+Alumnos piloto hispanohablantes que repasan videos de fraseología y practican radio ATC en inglés.
 
 ## Funciones y experiencia principales
 
-### 1. Elección de aeropuerto
-- En el catálogo del Entrenador ATC se elige el aeropuerto antes del escenario:
-  - **KVNY – Van Nuys (Clase D, con torre):** escenarios actuales de salida y llegada.
-  - **KOSU – Ohio State University (Clase D, con torre):** escenarios nuevos de rodaje y despegue y de llegada VFR, con su propio ATIS, Ground, Torre, rutas de rodaje y cartas.
-  - **KVTA – Newark-Heath (no controlado):** práctica nueva de aeropuerto sin torre.
-- Cada aeropuerto usa sus frecuencias reales publicadas por la FAA.
+### 1. Repasos en segundo plano
+- Al reproducir un video desde el botón "Repasos", el audio sigue sonando:
+  - al salir de la app;
+  - con la pantalla bloqueada.
+- En la pantalla bloqueada y en el centro de control aparecen:
+  - el título del video;
+  - los botones de pausar y continuar.
+- Al volver a la app, el video sigue en el mismo punto.
 
-### 2. Práctica en aeropuerto no controlado (KVTA)
-- No hay controlador. El alumno sintoniza el AWOS/ASOS y la frecuencia CTAF.
-- Hace autoanuncios en cada fase: rodaje, entrada a pista, despegue, tramos del circuito (viento cruzado, viento en cola, base, final) y pista libre.
-- Otras aeronaves también se autoanuncian en la CTAF y el alumno debe tenerlas en cuenta.
-- La evaluación revisa que los anuncios tengan el formato correcto: nombre del aeropuerto + "traffic", matrícula, posición, intención y nombre del aeropuerto al final.
+### 2. Cambio de frecuencia sin audio colgado
+- Al cambiar de frecuencia se corta de inmediato todo lo que suena en la anterior: ATIS, respuesta del ATC o tráfico.
+- Solo suena lo que corresponde a la frecuencia nueva.
 
-### 3. Tarjeta de instrucciones al frente
-- Al iniciar la sesión guiada aparece una tarjeta visible con el paso actual (ej.: "Sintoniza el ATIS en ___ y escucha la información").
-- Avanza sola al completar cada paso; se puede minimizar y volver a abrir.
+### 3. Sugerencia de comunicar
+- Aparece solo en la pestaña Mapa.
+- Aparece una sola vez por paso de la sesión.
+- Si se cierra o se usa, no vuelve a salir en ese paso.
 
-### 4. Radio que arranca fuera del ATIS
-- La radio inicia en una frecuencia aleatoria que no corresponde a ninguna estación.
-- La instrucción indica qué frecuencia de ATIS (o AWOS en KVTA) poner.
+### 4. Voces más rápidas y variadas
+- El controlador habla todavía más rápido que ahora.
+- Cada aeronave de tráfico tiene su propia voz y su propio ritmo, para distinguirlas entre sí.
+- El ATIS/AWOS mantiene un ritmo claro para poder copiarlo.
 
-### 5. ATIS audible en bucle
-- Al activar la frecuencia del ATIS, el mensaje suena por el altavoz del teléfono.
-- Se repite continuamente mientras siga sintonizado.
-- Se detiene de inmediato al cambiar de frecuencia (hoy sigue sonando, y esto se corrige).
+### 5. Avión más rápido
+- A velocidad normal, el avión avanza 3 veces más rápido que hoy.
+- Un botón visible de velocidad sobre el mapa cambia entre 1x, 5x y 10x.
 
-### 6. Tráfico en frecuencia
-- En Ground, Torre, Aproximación y CTAF se escuchan comunicaciones simuladas entre el ATC y otras aeronaves, o entre aeronaves en la CTAF.
-- Mientras la frecuencia está ocupada, el alumno debe esperar a que quede libre para transmitir.
-- Si transmite encima de otra comunicación, recibe un aviso de "frecuencia ocupada".
-- La cantidad de tráfico depende de la dificultad: muy poco en las primeras sesiones y más a medida que sube el nivel.
+### 6. Frecuencia equivocada, como en la vida real
+- **Frecuencia de otra estación** (ej.: llamas a Ground en la frecuencia de Torre): esa estación te responde con voz, por ejemplo: "Cessna 428AE, this is Van Nuys Tower, contact Ground on 121.7".
+- **Frecuencia que no es de ninguna estación:** nadie responde, solo silencio.
+- En el modo guiado, el instructor explica después en español qué pasó.
 
-### 7. Voz del ATC más realista
-- Más distorsión de radio en todas las voces simuladas: sonido de banda estrecha tipo VHF, algo de estática, un clic al abrir y cerrar el micrófono y un leve ruido de fondo.
-- El controlador habla más rápido, como en frecuencias reales con tráfico.
-- Los otros pilotos llevan la misma distorsión y hablan a velocidad normal.
-- El ATIS/AWOS conserva un ritmo claro para que se pueda copiar.
+### 7. Tráfico en el mapa
+- Las aeronaves que se oyen en la frecuencia aparecen en el mapa con su matrícula.
+- Su posición coincide con lo que reportan:
+  - en rodaje;
+  - en el circuito;
+  - llegando a 10 millas;
+  - saliendo.
+- Cuando una aeronave transmite, su ícono se resalta.
+- Al terminar su maniobra, desaparece.
 
-### 8. Teclado de frecuencia en standby
-- Solo se aceptan 6 dígitos.
-- Tras los 3 primeros, el punto se agrega solo (ej.: 121.700).
-- Al escribir un séptimo dígito, se empieza una frecuencia nueva con ese dígito.
-
-### 9. Sugerencia por inactividad
-- Si es el turno del piloto y no transmite durante unos 12 segundos, aparece sobre el mapa un aviso: "Te sugerimos comunicar".
-- El aviso incluye el botón "Mostrar qué debo decir", que muestra la frase modelo en inglés.
-- No aparece mientras la frecuencia está ocupada.
-
-### 10. Rodaje sobre la carta
-- El avión deja de desplazarse de lado.
-- Avanza por las calles de rodaje del diagrama del aeropuerto según la ruta que dio el ATC (o la que anunció el alumno en KVTA).
-- Lleva el morro apuntando en la dirección de avance y gira en cada intersección hasta el punto de espera de la pista.
-
-### 11. Carta seccional en mejor resolución
-- Al alejarse se ve la carta seccional general.
-- Al acercarse se cambia automáticamente a versiones de mayor resolución (carta de área terminal cuando exista y recortes detallados de la seccional).
-- Los textos y símbolos se leen nítidos a cualquier zoom.
-
-### 12. Cartas y datos guardados en el teléfono
-- Cada aeropuerto se descarga una sola vez y queda guardado en el teléfono: cartas seccionales y terminales, diagrama del aeropuerto, cartas de aproximación y textos del escenario.
-- Después no se vuelve a descargar y funciona sin conexión para ver las cartas.
-- En el catálogo se ve si un aeropuerto ya está descargado, cuánto ocupa y un botón para borrarlo y liberar espacio.
-
-### 13. Cartas en el briefing
-- En la pantalla de briefing hay una sección "Cartas".
-- Ahí se pueden abrir a pantalla completa, con zoom y desplazamiento:
-  - Seccional.
-  - Diagrama del aeropuerto.
-  - Aproximación (si aplica).
-- Así se estudian antes de empezar la sesión.
+### 8. Cantidad de tráfico a elegir
+- En el briefing, antes de iniciar, se elige el nivel de tráfico:
+  - Sin tráfico.
+  - Poco.
+  - Medio.
+  - Mucho.
+- Viene preseleccionado según la experiencia del alumno: poco en las primeras sesiones y más después.
 
 ## Flujo del usuario
-1. El alumno elige el aeropuerto. La primera vez se descargan sus cartas y datos, con una barra de progreso.
-2. Elige el escenario y revisa el briefing con las cartas.
-3. Inicia la sesión guiada y ve la tarjeta de instrucciones.
-4. Sintoniza el ATIS o AWOS escribiendo los 6 dígitos y lo escucha en bucle.
-5. Cambia a Ground o CTAF. El ATIS se calla y empieza a oír tráfico.
-6. Espera a que la frecuencia quede libre y comunica (o hace su autoanuncio en KVTA). Si tarda, aparece la sugerencia sobre el mapa.
-7. El avión rueda siguiendo las calles de la carta.
-8. El flujo continúa con Torre y despegue, con la llegada, o con el circuito completo en KVTA, y termina con el resumen de la sesión.
+1. **Repasos:** el alumno abre un video desde el botón "Repasos", bloquea el teléfono y lo sigue escuchando. Lo pausa o lo continúa desde la pantalla bloqueada.
+2. **Briefing ATC:** elige el escenario y el nivel de tráfico, y luego inicia la sesión.
+3. **Sesión:**
+   - Ve otras aeronaves en el mapa y las oye en la frecuencia.
+   - Si llama en una frecuencia de otra estación, esa estación lo corrige. Si llama en una frecuencia vacía, no hay respuesta.
+   - Cambia de frecuencia y el audio anterior se corta al instante.
+   - Acelera el avión con el botón de velocidad cuando quiere avanzar.
 
 ## Sensación de UI/UX
-- Selector de aeropuerto con tarjetas claras: código, nombre, tipo ("Con torre" / "No controlado") y estado de descarga.
-- La tarjeta de instrucciones es compacta y no tapa los controles de radio.
-- Indicador visual de "frecuencia ocupada" en la radio mientras hablan otros.
-- El visor de cartas del briefing es a pantalla completa, con gestos de zoom y un botón claro para cerrar.
-- Se mantiene el estilo visual actual de la app y la interfaz en español.
+- Se mantienen el estilo actual y la interfaz en español.
+- Los controles de la pantalla bloqueada son los nativos del teléfono.
+- El selector de tráfico usa cuatro opciones claras en el briefing.
+- El botón de velocidad es compacto, va sobre el mapa y muestra la velocidad actual (1x / 5x / 10x).
+- Los íconos de tráfico se distinguen del avión propio por color y llevan la matrícula al lado.
 
 ## Fases de implementación
-- **Fase 1 (MVP, se construye ahora):**
-  - Todo lo descrito arriba para KVNY, KOSU y KVTA.
-  - Selector de aeropuerto y práctica no controlada en KVTA.
-  - Cartas en mejor resolución, guardadas en el teléfono y visibles en el briefing.
-  - Voz del ATC más rápida y con distorsión de radio.
-- **Fase 2:** otras aeronaves visibles moviéndose en el mapa en sincronía con sus comunicaciones, y el ATC puede pedir al alumno "standby" o que espere de forma explícita.
-- **Fase 3:** más aeropuertos y escenarios (incluido Clase C/B), actualización automática de cartas en cada ciclo FAA y estadísticas de cuántas veces el alumno pisó la frecuencia o necesitó la sugerencia.
+- **Fase 1 (MVP, se construye ahora):** todo lo descrito arriba.
+- **Fase 2:**
+  - El ATC puede pedir "standby" o que el alumno espere.
+  - El ATC avisa al alumno del tráfico cercano.
+- **Fase 3:**
+  - Estadísticas de frecuencias equivocadas, de veces que pisó la frecuencia y de veces que usó la sugerencia.
+  - Más aeropuertos y escenarios.
 
 ## Supuestos
-- **Frecuencias:** se usan las reales vigentes publicadas por la FAA para cada aeropuerto. En KVNY: ATIS 118.450 y Ground 121.700.
-- **Escenarios de KOSU:** tiene los mismos dos escenarios que KVNY (salida y llegada VFR Clase D).
-- **Escenario de KVTA:** tiene una práctica de salida, circuito y aterrizaje con autoanuncios.
-- **Frecuencia de inicio:** es una frecuencia de aviación válida que no pertenece a ninguna estación del escenario.
-- **Descarga de datos:** las cartas se descargan por aeropuerto la primera vez que se usan, en lugar de venir todas dentro de la app. Así la app no crece demasiado; después quedan guardadas en el teléfono.
-- **Origen de las cartas:** se usan cartas FAA públicas, solo para entrenamiento, con alineación aproximada sobre el mapa. Se actualizan con nuevas versiones de la app, no de forma automática.
-- **Mapa satelital de fondo:** sigue necesitando conexión. Las cartas FAA sí funcionan sin conexión.
-- **Voces:** el ATIS, el ATC y el tráfico usan las voces de ElevenLabs ya integradas, con voces distintas para el controlador y los otros pilotos.
-- **Distorsión y velocidad:** se aplican a todo el audio simulado. El controlador habla aprox. un 15–20% más rápido que hoy. Si la voz no está disponible, se muestra el texto en pantalla.
-- **Niveles de tráfico:**
-  - Primeras 2 sesiones: 1 comunicación ajena cada 40–60 s.
-  - Nivel medio: cada 20–30 s.
-  - Nivel alto: cada 10–15 s, a veces con intercambios encadenados.
-- **Papel del tráfico:** es de ambiente y no cambia las instrucciones que recibe el alumno.
-- **Sugerencia:** aparece tras unos 12 segundos de inactividad en el turno del piloto.
-- **Alcance:** el simulador clásico no se modifica.
-- **Sonido:** el audio suena por el altavoz del teléfono. Con la pantalla bloqueada o la app en segundo plano no suena.
+- **Requiere build nuevo:** el audio en segundo plano y los controles en la pantalla bloqueada solo funcionan en una versión nueva de la app, generada con Publish. No funcionan en Expo Go ni en la vista web.
+- **Alcance de "Repasos":** el segundo plano aplica solo a los videos de "Repasos". El resto de los videos y el Listening Test no cambian.
+- **Datos para revisión de tiendas:** se declara el permiso de reproducción en segundo plano que piden Apple y Google.
+- **Velocidad de las voces:**
+  - Controlador: aprox. 30% más rápido que la voz normal, hoy es 18%.
+  - Pilotos de tráfico: entre 5% y 20% más rápidos, cada uno con un ritmo distinto.
+- **Estación equivocada:** responde con su propia voz y nombre real (ej.: "Van Nuys Tower" o "State Ground"). La respuesta no hace avanzar los pasos del ejercicio.
+- **En KVTA (sin torre):** una llamada en la frecuencia de Approach la responde Columbus Approach. Una llamada en una frecuencia vacía no tiene respuesta.
+- **Tráfico en el mapa:**
+  - Es aproximado y solo de ambiente.
+  - Las posiciones salen de rutas predefinidas que coinciden con lo que cada aeronave dice.
+  - No cambia las instrucciones que recibe el alumno.
+- **Nivel "Sin tráfico":** desactiva tanto las voces como los íconos del tráfico.
+- **Velocidad 1x:** equivale a 3 veces la velocidad actual. 10x es 10 veces esa nueva base.
+- **Simulador clásico:** no se modifica.

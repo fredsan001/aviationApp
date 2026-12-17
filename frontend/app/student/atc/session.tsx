@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Alert, KeyboardAvoidingView, Keyboard } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@react-native-vector-icons/ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
@@ -17,6 +17,9 @@ const STATUS_ICON: Record<string, any> = { pending: 'ellipse-outline', active: '
 // Seconds between ambient transmissions by experience level
 const TRAFFIC_GAP: Record<string, [number, number]> = { low: [40, 60], medium: [20, 30], high: [10, 15] };
 const HINT_AFTER_MS = 12000;
+const BASE_SPEED = 3; // 1x on the speed button = 3x real time
+const SPEEDS = [1, 5, 10];
+const TRAFFIC_MAX_S = 150; // ambient aircraft complete their manoeuvre within ~2.5 min
 
 const sameFreq = (a?: string, b?: string) => !!a && !!b && Math.abs(parseFloat(a) - parseFloat(b)) < 0.0005;
 const digitsOf = (f: string) => (f || '').replace(/\D/g, '').slice(0, 6);
@@ -60,6 +63,8 @@ export default function Session() {
   const [cardMin, setCardMin] = useState(false);
   const [hint, setHint] = useState(false);
   const [showPhrase, setShowPhrase] = useState(false);
+  const [trafficAc, setTrafficAc] = useState<any[]>([]);
+  const [, setTick] = useState(0);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const playerRef = useRef<AudioPlayer | null>(null);
@@ -129,7 +134,7 @@ export default function Session() {
         const cap = hold ? cum[Math.min(hold.idx, cum.length - 1)] : cum[cum.length - 1];
         setHeld(prev >= cap);
         if (prev >= cap) return prev;
-        const next = Math.min(cap, prev + timeScale);
+        const next = Math.min(cap, prev + timeScale * BASE_SPEED);
         const g = routeAt(route, cum, next);
         setTrail((tr) => { const nt = [...tr, { lat: g.lat, lon: g.lon }]; return nt.length > 60 ? nt.slice(nt.length - 60) : nt; });
         return next;
@@ -137,6 +142,17 @@ export default function Session() {
     }, 1000);
     return () => clearInterval(id);
   }, [sc, timeScale, paused]);
+
+  // Ambient aircraft on the map: advance in real time, disappear when their manoeuvre ends
+  useEffect(() => {
+    if (!trafficAc.length || paused) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      setTrafficAc((l) => l.filter((a) => ((now - a.start) / 1000) * a.factor < a.cum[a.cum.length - 1]));
+      setTick((t) => t + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [trafficAc.length, paused]);
 
   // ---------- audio helpers
   const markBusy = useCallback((ms: number, text: string, kind: 'atc' | 'traffic') => {
@@ -146,6 +162,7 @@ export default function Session() {
     lastAct.current = until;
   }, []);
 
+  const clipTimers = useRef<any[]>([]);
   const playClip = useCallback((b64: string | null) => {
     if (!b64 || isWeb) return;
     try {
@@ -156,7 +173,18 @@ export default function Session() {
     } catch { /* ignore */ }
   }, [isWeb]);
 
-  const stopClip = () => { try { playerRef.current?.pause(); } catch {} };
+  const stopClip = () => {
+    clipTimers.current.forEach(clearTimeout); clipTimers.current = [];
+    try { playerRef.current?.pause(); playerRef.current?.remove(); } catch {}
+    playerRef.current = null;
+  };
+
+  // Changing frequency cuts whatever was playing on the previous one (ATIS, ATC reply, traffic)
+  useEffect(() => {
+    stopClip();
+    setBusy(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comActive]);
 
   // ---------- ATIS / ASOS loop while tuned
   const wxKey = sc?.wx_key || 'ATIS';
@@ -206,8 +234,30 @@ export default function Session() {
         const r = await apiService.atcTrainerTraffic(sessionId!, freq, level === 'high' && Math.random() < 0.4);
         const b2 = busyRef.current;
         if (alive && r.lines?.length && sameFreq(freqRef.current, freq) && !sendingRef.current && !recRef.current && !(b2 && b2.until > Date.now())) {
-          playClip(r.audio_base64);
-          markBusy(r.duration_ms, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
+          // Play each aircraft's exchange in turn and highlight it on the map while it talks
+          let offset = 0;
+          const now = Date.now();
+          const clips = r.clips || [{ audio_base64: r.audio_base64, duration_ms: r.duration_ms, cs: '' }];
+          clips.forEach((c: any, i: number) => {
+            const at = offset;
+            if (i === 0) playClip(c.audio_base64);
+            else clipTimers.current.push(setTimeout(() => { if (sameFreq(freqRef.current, freq)) playClip(c.audio_base64); }, at));
+            offset += c.duration_ms + 400;
+          });
+          setTrafficAc((list) => {
+            const keep = list.filter((a) => !(r.aircraft || []).some((n: any) => n.cs === a.cs));
+            let off = 0;
+            const add = (r.aircraft || []).map((a: any, i: number) => {
+              const cum = routeTimes(a.path);
+              const total = cum[cum.length - 1] || 1;
+              const d = clips[i]?.duration_ms || 4000;
+              const item = { cs: a.cs, path: a.path, cum, start: now, factor: Math.max(1, total / TRAFFIC_MAX_S), hotFrom: now + off, hotUntil: now + off + d };
+              off += d + 400;
+              return item;
+            });
+            return [...keep, ...add];
+          });
+          markBusy(offset, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
           setChatter((c) => [...c, ...r.lines.map((l: any) => ({ role: 'traffic', who: l.who, text: l.text, facility: r.facility }))].slice(-30));
         }
       } catch { /* ignore */ }
@@ -220,18 +270,22 @@ export default function Session() {
 
   // ---------- inactivity suggestion (guided mode, pilot's turn)
   const activeObj = objectives.find((o) => o.status === 'active' || o.status === 'needs_correction');
-  useEffect(() => { lastAct.current = Date.now(); setHint(false); setShowPhrase(false); }, [activeObj?.id, activeObj?.status]);
+  const hintUsed = useRef<Set<string>>(new Set());
+  const stepKey = `${activeObj?.id}:${activeObj?.status}`;
+  const panelRef = useRef(panel); panelRef.current = panel;
+  useEffect(() => { lastAct.current = Date.now(); setHint(false); setShowPhrase(false); }, [stepKey]);
   useEffect(() => {
     if (session?.mode !== 'guided') return;
     const id = setInterval(() => {
       const b = busyRef.current;
       const myTurn = !paused && !doneRef.current && !sendingRef.current && !recRef.current && !(b && b.until > Date.now())
         && !!activeObj?.say;
-      if (!myTurn) { if (b && b.until > Date.now()) lastAct.current = Date.now(); setHint(false); return; }
-      if (Date.now() - lastAct.current > HINT_AFTER_MS) setHint(true);
+      if (hintUsed.current.has(stepKey)) return; // shown once per step
+      if (!myTurn || panelRef.current !== 'map') { lastAct.current = Date.now(); return; }
+      if (Date.now() - lastAct.current > HINT_AFTER_MS) { hintUsed.current.add(stepKey); setHint(true); }
     }, 1000);
     return () => clearInterval(id);
-  }, [session?.mode, paused, activeObj?.say]);
+  }, [session?.mode, paused, activeObj?.say, stepKey]);
 
   // ---------- transmissions
   const promptFinishReady = () => {
@@ -348,9 +402,11 @@ export default function Session() {
   const route = sc.geo_route || [];
   const g = routeAt(route, cumRef.current, tSec);
   const spd = held ? 0 : g.spd;
-  const trafficLL = sc.geo_traffic?.[0]?.path
-    ? (() => { const p = sc.geo_traffic[0].path.map((q: any) => ({ ...q, spd_kt: 90 })); const cum = routeTimes(p); return [routeAt(p, cum, (elapsedSec * 1.3) % (cum[cum.length - 1] || 1))]; })()
-    : [];
+  const nowMs = Date.now();
+  const trafficLL = trafficAc.map((a) => {
+    const q = routeAt(a.path, a.cum, ((nowMs - a.start) / 1000) * a.factor);
+    return { lat: q.lat, lon: q.lon, hdg: q.hdg, label: a.cs, hot: nowMs >= a.hotFrom && nowMs < a.hotUntil };
+  });
   const mmss = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
   const atisStep = activeObj?.id === 'atis';
   const targetFreq = atisStep ? wxFreq : expectedFreq;
@@ -384,7 +440,7 @@ export default function Session() {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       {/* HUD */}
       <View style={styles.hud}>
-        <TouchableOpacity style={styles.hudItem} onPress={() => setTimeScale((t) => (t === 1 ? 4 : t === 4 ? 16 : 1))}>
+        <TouchableOpacity style={styles.hudItem} onPress={() => setTimeScale((t) => SPEEDS[(SPEEDS.indexOf(t) + 1) % SPEEDS.length])}>
           <Text style={styles.hudLabel}>T ·{timeScale}x</Text><Text testID="atc-hud-time" style={[styles.hudValue, paused && { color: C.instr }]}>{paused ? 'PAUSA' : mmss}</Text>
         </TouchableOpacity>
         <Hud label="GS" value={`${spd}`} />
@@ -428,6 +484,11 @@ export default function Session() {
             initialZoom={sc.initial_zoom ?? 12}
             closeChart={closeChart}
           />
+          <TouchableOpacity testID="atc-speed-btn" style={[styles.speedBtn, timeScale > 1 && styles.speedBtnOn]} onPress={() => setTimeScale((t) => SPEEDS[(SPEEDS.indexOf(t) + 1) % SPEEDS.length])}
+            accessibilityLabel={`Velocidad ${timeScale}x`}>
+            <Ionicons name="speedometer" size={16} color="#fff" />
+            <Text style={styles.speedText}>{timeScale}x</Text>
+          </TouchableOpacity>
           <View style={styles.flightStrip}>
             <Text style={styles.stripAirport}>{sc.airport?.icao}</Text>
             <View>
@@ -436,7 +497,7 @@ export default function Session() {
             </View>
           </View>
         </View>
-        {hint && (
+        {hint && panel === 'map' && (
           <View testID="atc-idle-hint" style={styles.hintBox}>
             <View style={styles.hintRow}>
               <Ionicons name="chatbubble-ellipses" size={18} color={C.instr} />
@@ -657,6 +718,9 @@ const styles = StyleSheet.create({
   stripAirport: { color: C.pilot, fontSize: 18, fontWeight: '800' },
   stripOp: { color: C.text, fontSize: 13, fontWeight: '700' },
   stripMeta: { color: C.dim, fontSize: 11, marginTop: 1 },
+  speedBtn: { position: 'absolute', right: 10, bottom: 64, minWidth: 56, height: 44, borderRadius: 22, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(10,14,20,0.85)', borderWidth: 1, borderColor: C.border, paddingHorizontal: 10 },
+  speedBtnOn: { backgroundColor: C.instr, borderColor: C.instr },
+  speedText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   hintBox: { position: 'absolute', zIndex: 20, elevation: 20, top: 64, left: 12, right: 60, backgroundColor: 'rgba(10,14,20,0.95)', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: C.instr },
   hintRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   hintTitle: { color: C.instr, fontWeight: '800', fontSize: 14, flex: 1 },

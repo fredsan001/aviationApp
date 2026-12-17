@@ -1,10 +1,10 @@
 // Full-screen FAA chart viewer with pinch-zoom, pan and double-tap (briefing "Cartas").
 import React, { useEffect, useState } from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity, Image, ActivityIndicator, useWindowDimensions } from 'react-native';
-import { GestureHandlerRootView, Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { GestureHandlerRootView, GestureDetector, usePinchGesture, usePanGesture, useTapGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@react-native-vector-icons/ionicons';
 
 interface Props { visible: boolean; uri: string | null; title: string; onClose: () => void }
 
@@ -28,19 +28,25 @@ export default function ChartViewer({ visible, uri, title, onClose }: Props) {
   const imgW = Math.min(width, availH / ratio);
   const imgH = imgW * ratio;
 
-  const pinch = Gesture.Pinch()
-    .onUpdate((e) => { scale.value = Math.max(1, Math.min(8, saved.value * e.scale)); })
-    .onEnd(() => { saved.value = scale.value; });
-  const pan = Gesture.Pan()
-    .averageTouches(true)
-    .onUpdate((e) => { tx.value = stx.value + e.translationX; ty.value = sty.value + e.translationY; })
-    .onEnd(() => { stx.value = tx.value; sty.value = ty.value; });
-  const dbl = Gesture.Tap().numberOfTaps(2).onEnd(() => {
-    const to = scale.value > 1.5 ? 1 : 3;
-    scale.value = withTiming(to); saved.value = to;
-    if (to === 1) { tx.value = withTiming(0); ty.value = withTiming(0); stx.value = 0; sty.value = 0; }
+  const pinch = usePinchGesture({
+    onUpdate: (e) => { scale.value = Math.max(1, Math.min(8, saved.value * e.scale)); },
+    onDeactivate: () => { saved.value = scale.value; },
   });
-  const gesture = Gesture.Simultaneous(pinch, pan, dbl);
+  const pan = usePanGesture({
+    averageTouches: true,
+    onUpdate: (e) => { tx.value = stx.value + e.translationX; ty.value = sty.value + e.translationY; },
+    onDeactivate: () => { stx.value = tx.value; sty.value = ty.value; },
+  });
+  const dbl = useTapGesture({
+    numberOfTaps: 2,
+    onDeactivate: (e) => {
+      if (e.canceled) return;
+      const to = scale.value > 1.5 ? 1 : 3;
+      scale.value = withTiming(to); saved.value = to;
+      if (to === 1) { tx.value = withTiming(0); ty.value = withTiming(0); stx.value = 0; sty.value = 0; }
+    },
+  });
+  const gesture = useSimultaneousGestures(pinch, pan, dbl);
   const aStyle = useAnimatedStyle(() => ({ transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }] }));
 
   return (

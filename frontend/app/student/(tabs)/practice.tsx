@@ -14,7 +14,7 @@ import {
   Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@react-native-vector-icons/ionicons';
 import { useAudioRecorder, RecordingPresets, AudioModule, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { useFocusEffect, router } from 'expo-router';
 import { useAppStore } from '../../../src/store/appStore';
@@ -525,7 +525,7 @@ export default function PracticeScreen() {
         playsInSilentMode: true,
       });
       
-      const player = createAudioPlayer({ uri: audioUrl }, 250);
+      const player = createAudioPlayer({ uri: audioUrl }, { updateInterval: 250 });
       soundRef.current = player;
 
       // Calculate duration and track finish state (expo-audio uses seconds)

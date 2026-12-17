@@ -157,3 +157,21 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - ✅ Audio: cadena VHF propia (`backend/atc_radio.py`), controlador ~18% más rápido, voces de pilotos distintas, caché en disco del tráfico.
 - ✅ Guard backend: Ground nunca autoriza despegue (se reemplaza por hand-off a Torre).
 - Pendiente: validar en dispositivo (audio, micrófono, descarga offline).
+
+## Iteración 19 (Upgrade Expo SDK 54 → 58)
+- expo ~58.1.0, react-native 0.88.1, react 19.3, expo-router 58, gesture-handler 3.3, reanimated 4.7, typescript 6.
+- `@expo/vector-icons` → `@react-native-vector-icons/ionicons` (28 archivos). Quitadas deps `@react-navigation/*` (no usadas). Añadidos `expo-asset`, `@expo/log-box`.
+- app.json: quitados `newArchEnabled` y `edgeToEdgeEnabled`; colores #000000; adaptive-icon recortado a 512×512.
+- `app/+html.tsx`: SDK 58 inyecta scripts vía `useServerDocumentContext()` (headNodes/bodyNodes) — sin esto la web se quedaba en el spinner.
+- ChartViewer migrado a API de hooks de Gesture Handler 3; `File.move()` ahora async (videoCache); `createAudioPlayer(src, {updateInterval})`; `StyleSheet.absoluteFillObject` → `absoluteFill`.
+- Requiere nuevo build nativo (Publish) — Expo Go debe soportar SDK 58.
+
+## Iteración 20 (Repasos en segundo plano + radio ATC realista)
+- Repasos (review.tsx): `staysActiveInBackground`, metadata (título) y controles en pantalla bloqueada solo para el video activo; Android `FOREGROUND_SERVICE_MEDIA_PLAYBACK`. Requiere build nativo.
+- Cambio de frecuencia corta al instante ATIS/ATC/tráfico (stopClip + timers).
+- Sugerencia: solo en pestaña Mapa, una vez por paso.
+- Voces: controlador 1.30x (ElevenLabs 1.2 + ffmpeg atempo), pilotos p1–p5 con voz y ritmo propios (1.05–1.20). ATIS 0.95.
+- Avión: base 3x; botón de velocidad sobre el mapa 1x/5x/10x (atc-speed-btn).
+- Frecuencia equivocada: otra estación responde con voz ("this is Van Nuys Tower, contact Ground on…"), frecuencia vacía = silencio; instructor explica en guiado. Approach: SoCal (KVNY) / Columbus (KOSU, KVTA).
+- Tráfico en el mapa: `TRAFFIC_PATHS` por aeropuerto (taxi/parking/departing/inbound/pattern/overfly); íconos con matrícula, resaltados al transmitir, desaparecen al terminar.
+- Briefing: selector de tráfico (Sin/Poco/Medio/Mucho), preseleccionado por `GET /api/atc/trainer/traffic-level/{code}`.

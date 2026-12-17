@@ -1,8 +1,8 @@
 import React, { useRef, useState, useMemo } from 'react';
 import { View, Text, StyleSheet, Image, PanResponder, TouchableOpacity } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@react-native-vector-icons/ionicons';
 
-const C = { atc: '#2196F3', pilot: '#00BCD4', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', panel: 'rgba(10,14,20,0.82)' };
+const C = { traffic: '#E040FB', atc: '#2196F3', pilot: '#00BCD4', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', panel: 'rgba(10,14,20,0.82)' };
 const TILE = 256;
 const ARCGIS = 'https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services';
 const MINZ = 8, MAXZ = 17, TILE_MAXZ = 12; // FAA tile service has no tiles above z12
@@ -36,7 +36,7 @@ export interface ChartLayer {
 interface Props {
   layers?: ChartLayer[];
   aircraft: { lat: number; lon: number; hdg: number };
-  traffic?: LL[];
+  traffic?: { lat: number; lon: number; hdg?: number; label?: string; hot?: boolean }[];
   runways?: { lat1: number; lon1: number; lat2: number; lon2: number }[];
   trail?: LL[];
   initialCenter: LL;
@@ -183,7 +183,14 @@ export default function ChartMap({ layers = [], aircraft, traffic = [], runways 
       {/* Traffic */}
       {traffic.map((p, i) => {
         const q = geoToScreen(p.lat, p.lon);
-        return <View key={i} style={[styles.traffic, { left: q.x - 6, top: q.y - 6 }]} />;
+        return (
+          <View key={p.label || i} testID="atc-traffic-ac" style={{ position: 'absolute', left: q.x - 12, top: q.y - 12, flexDirection: 'row', alignItems: 'center' }}>
+            <View style={[styles.trafficIcon, p.hot && styles.trafficHot, { transform: [{ rotate: `${(p.hdg || 0) - 90}deg` }] }]}>
+              <Ionicons name="airplane" size={18} color={p.hot ? '#FFEB3B' : C.traffic} />
+            </View>
+            {!!p.label && <Text style={[styles.trafficLabel, p.hot && { color: '#FFEB3B' }]}>{p.label}</Text>}
+          </View>
+        );
       })}
 
       {/* Own aircraft */}
@@ -216,7 +223,9 @@ const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: '#0b1016', overflow: 'hidden' },
   ownAc: { position: 'absolute', width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   trailDot: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: C.pilot },
-  traffic: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: C.red, borderWidth: 1, borderColor: '#fff' },
+  trafficIcon: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+  trafficHot: { backgroundColor: 'rgba(255,235,59,0.25)' },
+  trafficLabel: { color: C.traffic, fontSize: 10, fontWeight: '800', backgroundColor: 'rgba(10,14,20,0.75)', paddingHorizontal: 3, borderRadius: 3, marginLeft: 1 },
   chartBadge: { position: 'absolute', top: 8, left: 8, maxWidth: '78%', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: C.panel, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   chartBadgeText: { color: C.text, fontSize: 11, fontWeight: '700', flexShrink: 1 },
   trainBadge: { position: 'absolute', top: 36, left: 8, maxWidth: '78%', backgroundColor: 'rgba(10,14,20,0.9)', borderLeftWidth: 3, borderLeftColor: '#FF9800', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },

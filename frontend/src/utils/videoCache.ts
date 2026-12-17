@@ -140,7 +140,7 @@ async function downloadToCache(video: any): Promise<void> {
   try {
     if (finalFile.exists) finalFile.delete();
   } catch {}
-  tmpFile.move(finalFile);
+  await tmpFile.move(finalFile);
   manifest[video.id] = {
     signature: signatureOf(video),
     size: finalFile.size || 0,

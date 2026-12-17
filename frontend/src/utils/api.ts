@@ -386,6 +386,10 @@ export const apiService = {
     const response = await api.get('/atc/trainer/scenarios', { params: airport ? { airport } : {} });
     return response.data;
   },
+  atcTrainerTrafficLevel: async (code: string) => {
+    const response = await api.get(`/atc/trainer/traffic-level/${code}`);
+    return response.data;
+  },
   atcTrainerAirports: async () => {
     const response = await api.get('/atc/trainer/airports');
     return response.data;
@@ -405,7 +409,7 @@ export const apiService = {
   },
   atcTrainerCreateSession: async (data: {
     access_code: string; scenario_id: string; callsign?: string; aircraft_type?: string;
-    mode?: string; text_mode?: boolean; radio_realism?: boolean;
+    mode?: string; text_mode?: boolean; radio_realism?: boolean; traffic_level?: string;
   }) => {
     const response = await api.post('/atc/trainer/sessions', data);
     return response.data;

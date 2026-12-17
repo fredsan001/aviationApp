@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import atc_radio
-from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, traffic_scripts, rwy_words
+from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, TRAFFIC_PATHS, traffic_scripts, rwy_words
 
 logger = logging.getLogger(__name__)
 
@@ -277,6 +277,7 @@ class CreateSessionReq(BaseModel):
     mode: str = "guided"  # guided | evaluation
     text_mode: bool = False
     radio_realism: bool = True
+    traffic_level: Optional[str] = None  # none | low | medium | high (default: by experience)
 
 
 class TransmitReq(BaseModel):
@@ -301,6 +302,16 @@ class TransponderReq(BaseModel):
 @router.get("/config")
 async def get_config():
     return {"voice_enabled": voice_enabled(), "aircraft": AIRCRAFT}
+
+
+def _suggest_level(done_before: int) -> str:
+    return "low" if done_before < 2 else "medium" if done_before < 6 else "high"
+
+
+@router.get("/traffic-level/{access_code}")
+async def suggested_traffic_level(access_code: str):
+    n = await _db.atc_attempts_v2.count_documents({"access_code": access_code.upper()})
+    return {"level": _suggest_level(n), "sessions": n}
 
 
 @router.get("/airports")
@@ -415,7 +426,7 @@ async def create_session(req: CreateSessionReq):
 
     # Ambient traffic grows with experience: first 2 sessions low, then medium, then high
     done_before = await _db.atc_attempts_v2.count_documents({"access_code": req.access_code.upper()})
-    level = "low" if done_before < 2 else "medium" if done_before < 6 else "high"
+    level = req.traffic_level if req.traffic_level in ("none", "low", "medium", "high") else _suggest_level(done_before)
 
     doc = {
         "id": session_id,
@@ -511,17 +522,36 @@ async def get_traffic(session_id: str, frequency: str, chain: bool = False):
     doc = await _get_session(session_id)
     ap = SCENARIOS[doc["scenario_id"]]["airport"]
     fac = next((k for k, v in ap["frequencies"].items() if _freq_equal(v, frequency)), None)
-    scripts = traffic_scripts(ap).get(fac or "", [])
+    scripts = traffic_scripts(ap).get(fac or "", []) if doc.get("traffic_level") != "none" else []
     if not scripts:
-        return {"lines": [], "audio_base64": None, "duration_ms": 0, "facility": fac}
+        return {"lines": [], "audio_base64": None, "duration_ms": 0, "facility": fac, "aircraft": []}
     picks = random.sample(scripts, 2 if chain and len(scripts) > 1 else 1)
-    lines = [ln for p in picks for ln in p]
     facility = f"{ap['atc_name']} {fac}" if fac != "CTAF" else f"{ap['atc_name']} Traffic"
-    audio, ms = (None, 0)
-    if voice_enabled():
-        audio, ms = await run_in_threadpool(atc_radio.exchange, lines, facility)
-    return {"lines": [{"who": "atc" if w == "atc" else "pilot", "text": t} for w, t in lines],
-            "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms(lines), "facility": facility}
+    audio_parts, total_ms, out_lines, aircraft = [], 0, [], []
+    for p in picks:
+        a, ms = (None, 0)
+        if voice_enabled():
+            a, ms = await run_in_threadpool(atc_radio.exchange, p["lines"], facility, p["voice"])
+        ms = ms or atc_radio.estimate_ms(p["lines"])
+        audio_parts.append({"audio_base64": a, "duration_ms": ms, "cs": p["cs"]})
+        total_ms += ms
+        out_lines += [{"who": w, "text": t, "cs": p["cs"]} for w, t in p["lines"]]
+        aircraft.append({"cs": p["cs"], "path": TRAFFIC_PATHS[ap["icao"]][p["path"]], "kind": p["path"]})
+    return {"lines": out_lines, "clips": audio_parts, "audio_base64": audio_parts[0]["audio_base64"],
+            "duration_ms": total_ms, "facility": facility, "aircraft": aircraft}
+
+
+def _station_name(ap: dict, key: str) -> str:
+    if key == "Approach":
+        return f"{ap.get('approach_name', ap['atc_name'])} Approach"
+    if key == "CTAF":
+        return f"{ap['atc_name']} Traffic"
+    return f"{ap['atc_name']} {key}"
+
+
+def _freq_words(f: str) -> str:
+    f = f.rstrip("0").rstrip(".") if "." in f else f
+    return " ".join("point" if c == "." else _PHON.get(c, c) for c in f)
 
 
 @router.post("/sessions/{session_id}/transmit")
@@ -538,16 +568,33 @@ async def transmit(session_id: str, req: TransmitReq):
     # Deterministic frequency rule: wrong frequency -> no correct response
     if tuned and not _freq_equal(tuned, doc["active_frequency"]):
         transcript.append({"role": "pilot", "text": req.message, "ts": datetime.utcnow().isoformat(), "is_text": req.is_text, "freq": tuned})
+        # Real life: another station answers and redirects you; an unused frequency is silence
+        other = next((k for k, v in ap["frequencies"].items()
+                      if _freq_equal(v, tuned) and k not in ("ATIS", "ASOS", "CTAF")), None)
+        atc_text, audio, ms, station = "", None, 0, None
+        if other:
+            station = _station_name(ap, other)
+            exp_short = doc["active_facility"].replace(ap["atc_name"] + " ", "")
+            acft = doc["aircraft_type"].split()[0]
+            atc_text = (f"{acft} {doc['callsign_phonetic']}, this is {station}, "
+                        f"contact {exp_short} on {_freq_words(doc['active_frequency'])}.")
+            transcript.append({"role": "atc", "text": atc_text, "ts": datetime.utcnow().isoformat(), "facility": station})
+            if voice_enabled():
+                audio, ms = await run_in_threadpool(atc_radio.speak, atc_text, station, "atc", doc.get("radio_realism", True))
         if doc["mode"] == "guided":
-            hint = f"Estás en {tuned}. {doc['active_facility']} está en {doc['active_frequency']}. Sintoniza esa frecuencia y vuelve a llamar."
+            why = (f"Llamaste en la frecuencia de {station} ({tuned}), por eso te redirigió. " if other
+                   else f"En {tuned} no hay ninguna estación, por eso nadie respondió. ")
+            hint = why + f"{doc['active_facility']} está en {doc['active_frequency']}. Sintoniza esa frecuencia y vuelve a llamar."
             transcript.append({"role": "instructor", "text": hint, "ts": datetime.utcnow().isoformat()})
         await _db.atc_sessions_v2.update_one(
             {"id": session_id}, {"$set": {"transcript": transcript, "updated_at": datetime.utcnow()}}
         )
         return {
-            "no_response": True,
-            "atc": "", "audio_base64": None,
-            "facility": doc["active_facility"], "frequency": doc["active_frequency"],
+            "no_response": not other,
+            "atc": atc_text, "audio_base64": audio,
+            "duration_ms": ms or (atc_radio.estimate_ms([("atc", atc_text)]) if atc_text else 0),
+            "wrong_station": station,
+            "facility": station or doc["active_facility"], "frequency": doc["active_frequency"],
             "instructor": transcript[-1]["text"] if doc["mode"] == "guided" else "",
             "objectives": doc["objectives"], "session_complete": False,
         }

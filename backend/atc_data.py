@@ -72,7 +72,7 @@ AIRPORTS = {
     "KVNY": {
         "icao": "KVNY", "name": "Van Nuys", "atc_name": "Van Nuys", "city": "Los Ángeles, CA",
         "class": "D", "towered": True, "runway": "16L", "pattern_alt_ft": 1800, "field_elev_ft": 802,
-        "atis_letter": "Bravo", "atis_time": "one eight five three zulu",
+        "approach_name": "SoCal", "atis_letter": "Bravo", "atis_time": "one eight five three zulu",
         "weather": "Wind 160 at 7, visibility 10, few clouds 4000, temperature 22, dew point 11, altimeter 29.95",
         "wx_spoken": "Wind one six zero at seven. Visibility one zero. Few clouds at four thousand. Temperature two two, dew point one one. Altimeter two niner niner five",
         "frequencies": {"ATIS": "118.450", "Ground": "121.700", "Tower": "119.300", "Approach": "134.200"},
@@ -86,7 +86,7 @@ AIRPORTS = {
     "KOSU": {
         "icao": "KOSU", "name": "Ohio State University", "atc_name": "State", "city": "Columbus, OH",
         "class": "D", "towered": True, "runway": "27L", "pattern_alt_ft": 1900, "field_elev_ft": 906,
-        "atis_letter": "Delta", "atis_time": "one five five three zulu",
+        "approach_name": "Columbus", "atis_letter": "Delta", "atis_time": "one five five three zulu",
         "weather": "Wind 270 at 8, visibility 10, scattered 4500, temperature 14, dew point 6, altimeter 30.02",
         "wx_spoken": "Wind two seven zero at eight. Visibility one zero. Four thousand five hundred scattered. Temperature one four, dew point six. Altimeter three zero zero two",
         "frequencies": {"ATIS": "121.350", "Ground": "121.700", "Tower": "118.800", "Approach": "125.950"},
@@ -100,7 +100,7 @@ AIRPORTS = {
     "KVTA": {
         "icao": "KVTA", "name": "Newark-Heath (Licking County Rgnl)", "atc_name": "Licking County", "city": "Newark / Heath, OH",
         "class": "G/E", "towered": False, "runway": "27", "pattern_alt_ft": 1900, "field_elev_ft": 884,
-        "atis_letter": "", "atis_time": "one six five five zulu",
+        "approach_name": "Columbus", "atis_letter": "", "atis_time": "one six five five zulu",
         "weather": "Wind 270 at 6, visibility 10, sky clear, temperature 15, dew point 5, altimeter 30.01",
         "wx_spoken": "Wind two seven zero at six. Visibility one zero. Sky clear. Temperature one five, dew point five. Altimeter three zero zero one",
         "frequencies": {"ASOS": "121.125", "CTAF": "122.700", "Approach": "125.950"},
@@ -370,54 +370,90 @@ for _s in SCENARIOS.values():
 # Ambient radio traffic (other aircraft).  Ambient only: never changes the
 # student's clearances.  ("atc"|"p1"|"p2"|"p3", text)
 # ---------------------------------------------------------------------------
-OTHER = [("Skyhawk", "three two victor"), ("Cherokee", "eight four tango"), ("Bonanza", "seven one delta"),
-         ("Cirrus", "five five golf"), ("Archer", "two niner kilo")]
+def _shift(route, dlat=0.0, dlon=0.0):
+    return [{**p, "lat": round(p["lat"] + dlat, 6), "lon": round(p["lon"] + dlon, 6)} for p in route]
+
+
+def _rev(route):
+    return [{**p, "spd_kt": 10} for p in reversed(route)]
+
+
+# Map paths for ambient traffic (approximate, consistent with what each aircraft reports)
+TRAFFIC_PATHS = {
+    "KVNY": {
+        "taxi": VNY_GROUND_ROUTE[:6], "parking": _rev(VNY_GROUND_ROUTE[1:6]),
+        "departing": VNY_GROUND_ROUTE[6:] + [_pt(34.15, -118.487, 2500, 164, 95)],
+        "inbound": VNY_ARRIVAL_ROUTE, "pattern": VNY_ARRIVAL_ROUTE[2:],
+        "overfly": [_pt(34.21, -118.40, 3500, 270, 120), _pt(34.21, -118.60, 3500, 270, 120)],
+    },
+    "KOSU": {
+        "taxi": OSU_GROUND_ROUTE[:6], "parking": _rev(OSU_GROUND_ROUTE[1:6]),
+        "departing": OSU_GROUND_ROUTE[6:] + [_pt(40.085, -83.20, 2500, 267, 95)],
+        "inbound": OSU_ARRIVAL_ROUTE, "pattern": OSU_ARRIVAL_ROUTE[2:],
+        "overfly": [_pt(40.08, -82.98, 3500, 270, 120), _pt(40.08, -83.18, 3500, 270, 120)],
+    },
+    "KVTA": {
+        "taxi": VTA_PATTERN_ROUTE[:5], "parking": VTA_PATTERN_ROUTE[15:],
+        "departing": VTA_PATTERN_ROUTE[5:9] + [_pt(40.10, -82.50, 2500, 340, 95)],
+        "inbound": [_pt(39.88, -82.47, 2500, 0, 110)] + VTA_PATTERN_ROUTE[10:15],
+        "pattern": VTA_PATTERN_ROUTE[10:16],
+        "overfly": [_pt(40.03, -82.36, 3000, 270, 120), _pt(40.03, -82.56, 3000, 270, 120)],
+    },
+}
 
 
 def traffic_scripts(ap: dict) -> dict:
+    """{facility: [{"cs","voice","path","lines":[(who,text)]}]} — who is "atc" or "pilot"."""
     a = ap["atc_name"]
     r = rwy_words(ap["runway"])
+
+    def ex(cs, voice, path, *lines):
+        return {"cs": cs, "voice": voice, "path": path, "lines": list(lines)}
     if not ap["towered"]:
         t = f"{a} traffic"
         return {"CTAF": [
-            [("p1", f"{t}, Skyhawk three two victor, ten miles south, inbound for landing, will enter left downwind runway {r}, {a}.")],
-            [("p2", f"{t}, Cherokee eight four tango, departing runway {r}, departing to the north, {a}.")],
-            [("p3", f"{t}, Bonanza seven one delta, five miles east at three thousand, overflying the field to the west, {a}.")],
-            [("p1", f"{t}, Skyhawk three two victor, left downwind runway {r}, full stop, {a}.")],
-            [("p2", f"{t}, Archer two niner kilo, clear of runway {r}, taxiing to the ramp, {a}.")],
-            [("p3", f"{t}, Cirrus five five golf, ten miles northwest, two thousand five hundred, will advise, {a}.")],
+            ex("N32V", "p1", "inbound", ("pilot", f"{t}, Skyhawk three two victor, ten miles south, inbound for landing, will enter left downwind runway {r}, {a}.")),
+            ex("N84T", "p2", "departing", ("pilot", f"{t}, Cherokee eight four tango, departing runway {r}, departing to the north, {a}.")),
+            ex("N71D", "p3", "overfly", ("pilot", f"{t}, Bonanza seven one delta, five miles east at three thousand, overflying the field to the west, {a}.")),
+            ex("N32V", "p1", "pattern", ("pilot", f"{t}, Skyhawk three two victor, left downwind runway {r}, full stop, {a}.")),
+            ex("N29K", "p4", "parking", ("pilot", f"{t}, Archer two niner kilo, clear of runway {r}, taxiing to the ramp, {a}.")),
+            ex("N84T", "p2", "taxi", ("pilot", f"{t}, Cherokee eight four tango, taxiing from the ramp to runway {r}, {a}.")),
         ]}
     return {
         "Ground": [
-            [("p1", f"{a} Ground, Skyhawk three two victor, at the ramp, request taxi for VFR departure."),
-             ("atc", f"Skyhawk three two victor, {a} Ground, runway {r}, taxi via Alpha, hold short runway {r}."),
-             ("p1", f"Runway {r}, taxi via Alpha, hold short, Skyhawk three two victor.")],
-            [("p2", f"{a} Ground, Cherokee eight four tango, clear of runway {r}, taxi to parking."),
-             ("atc", "Cherokee eight four tango, taxi to parking via Alpha."),
-             ("p2", "Alpha to parking, eight four tango.")],
-            [("atc", "Bonanza seven one delta, give way to the Skyhawk from your left, then taxi via Alpha."),
-             ("p3", "Give way to the Skyhawk, then Alpha, seven one delta.")],
-            [("p3", f"{a} Ground, Cirrus five five golf, request progressive taxi to the self serve fuel."),
-             ("atc", "Cirrus five five golf, turn left next taxiway, fuel will be on your right."),
-             ("p3", "Left next taxiway, five five golf.")],
+            ex("N32V", "p1", "taxi",
+               ("pilot", f"{a} Ground, Skyhawk three two victor, at the ramp, request taxi for VFR departure."),
+               ("atc", f"Skyhawk three two victor, {a} Ground, runway {r}, taxi via Alpha, hold short runway {r}."),
+               ("pilot", f"Runway {r}, taxi via Alpha, hold short, Skyhawk three two victor.")),
+            ex("N84T", "p2", "parking",
+               ("pilot", f"{a} Ground, Cherokee eight four tango, clear of runway {r}, taxi to parking."),
+               ("atc", "Cherokee eight four tango, taxi to parking via Alpha."),
+               ("pilot", "Alpha to parking, eight four tango.")),
+            ex("N55G", "p5", "taxi",
+               ("pilot", f"{a} Ground, Cirrus five five golf, at the ramp with information {ap['atis_letter']}, ready to taxi."),
+               ("atc", f"Cirrus five five golf, runway {r}, taxi via Alpha."),
+               ("pilot", f"Runway {r} via Alpha, five five golf.")),
         ],
         "Tower": [
-            [("p1", f"{a} Tower, Skyhawk three two victor, ten miles north, two thousand five hundred, inbound for landing with information {ap['atis_letter']}."),
-             ("atc", f"Skyhawk three two victor, {a} Tower, enter right downwind runway {r}, report midfield."),
-             ("p1", f"Right downwind runway {r}, report midfield, three two victor.")],
-            [("atc", f"Cherokee eight four tango, runway {r}, cleared for takeoff, make right crosswind departure."),
-             ("p2", f"Cleared for takeoff runway {r}, right crosswind, eight four tango.")],
-            [("p3", "Bonanza seven one delta, midfield right downwind."),
-             ("atc", "Bonanza seven one delta, number two following a Cessna on base, cleared to land."),
-             ("p3", "Number two, cleared to land, seven one delta.")],
-            [("atc", "Archer two niner kilo, frequency change approved, good day."),
-             ("p2", "Frequency change approved, two niner kilo, good day.")],
+            ex("N71D", "p3", "inbound",
+               ("pilot", f"{a} Tower, Bonanza seven one delta, ten miles out, two thousand five hundred, inbound for landing with information {ap['atis_letter']}."),
+               ("atc", f"Bonanza seven one delta, {a} Tower, enter left downwind runway {r}, report midfield."),
+               ("pilot", f"Left downwind runway {r}, report midfield, seven one delta.")),
+            ex("N84T", "p2", "departing",
+               ("atc", f"Cherokee eight four tango, runway {r}, cleared for takeoff."),
+               ("pilot", f"Cleared for takeoff runway {r}, eight four tango.")),
+            ex("N29K", "p4", "pattern",
+               ("pilot", f"{a} Tower, Archer two niner kilo, midfield left downwind."),
+               ("atc", "Archer two niner kilo, number two following a Cessna on base, cleared to land."),
+               ("pilot", "Number two, cleared to land, two niner kilo.")),
         ],
         "Approach": [
-            [("p1", "Approach, Skyhawk three two victor, request flight following."),
-             ("atc", "Skyhawk three two victor, squawk four five two one."),
-             ("p1", "Four five two one, three two victor.")],
-            [("atc", "Bonanza seven one delta, traffic twelve o'clock, five miles, opposite direction, altitude indicates four thousand five hundred."),
-             ("p3", "Looking for traffic, seven one delta.")],
+            ex("N32V", "p1", "overfly",
+               ("pilot", "Approach, Skyhawk three two victor, request flight following."),
+               ("atc", "Skyhawk three two victor, squawk four five two one."),
+               ("pilot", "Four five two one, three two victor.")),
+            ex("N71D", "p3", "inbound",
+               ("atc", "Bonanza seven one delta, traffic twelve o'clock, five miles, opposite direction, altitude indicates four thousand five hundred."),
+               ("pilot", "Looking for traffic, seven one delta.")),
         ],
     }
