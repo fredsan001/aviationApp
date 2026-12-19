@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 import wave
+from datetime import datetime
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -44,19 +45,25 @@ VOICES = {
     "p8": "N2lVS1w4EtoT3dr4eOWO",        # Callum
     "p9": "iP95p4xoKVk53GoZ742B",        # Chris
     "p10": "EXAVITQu4vr4xnSDxMaL",       # Sarah (female pilot)
+    "p11": "SOYHLrjzK2X1ezoPC6cr",       # Harry
+    "p12": "cjVigY5qzO86Huf0OWal",       # Eric
+    "p13": "SAz9YHcvj6GT2YYXdXww",       # River
+    "p14": "hpp4J3VqNfWAUOO0d1Us",       # Bella (female pilot)
+    "p15": "TxGEqnHWrfWFTfGW9XjX",       # Josh
 }
 # Controllers: one voice per facility (stable hash), so every position sounds like a different person
 CONTROLLERS = {
-    "ground": ["nPczCjzI2devNBz1zQrb", "TxGEqnHWrfWFTfGW9XjX", "cjVigY5qzO86Huf0OWal", "XrExE9yKIg1WjnnlVkGX"],  # Brian, Josh, Eric, Matilda
-    "tower": ["nPczCjzI2devNBz1zQrb", "pNInz6obpgDQGcFmaJgB", "pqHfZKP75CvOlQylNhV4", "iP95p4xoKVk53GoZ742B"],    # Brian, Adam, Bill, Chris
-    "approach": ["nPczCjzI2devNBz1zQrb", "onwK4e9ZLuTAKqWW03F9", "cjVigY5qzO86Huf0OWal", "bIHbv24MWmeRgasZH58o"],  # Brian, Daniel, Eric, Will
+    "ground": ["nPczCjzI2devNBz1zQrb", "cjVigY5qzO86Huf0OWal", "XrExE9yKIg1WjnnlVkGX", "cgSgspJ2msm6clMCkdW9"],    # Brian, Eric, Matilda, Jessica
+    "tower": ["nPczCjzI2devNBz1zQrb", "pNInz6obpgDQGcFmaJgB", "iP95p4xoKVk53GoZ742B", "XrExE9yKIg1WjnnlVkGX"],      # Brian, Adam, Chris, Matilda
+    "approach": ["nPczCjzI2devNBz1zQrb", "cjVigY5qzO86Huf0OWal", "bIHbv24MWmeRgasZH58o", "cgSgspJ2msm6clMCkdW9"],  # Brian, Eric, Will, Jessica
 }
 # Optional pitch factor after TTS (1.0 = untouched; shifting the pitch made voices sound artificial)
 PITCH = {}
 MODEL = "eleven_multilingual_v2"
 SPEED = {"atc": 1.55, "pilot": 1.50, "atis": 0.95,
          "p1": 1.50, "p2": 1.50, "p3": 1.50, "p4": 1.50, "p5": 1.50,
-         "p6": 1.50, "p7": 1.50, "p8": 1.50, "p9": 1.50, "p10": 1.50}
+         "p6": 1.50, "p7": 1.50, "p8": 1.50, "p9": 1.50, "p10": 1.50,
+         "p11": 1.50, "p12": 1.50, "p13": 1.50, "p14": 1.50, "p15": 1.50}
 TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
 TTS_STABILITY = 0.5  # natural intonation (higher values sounded flat / robotic)
 
@@ -73,6 +80,19 @@ def voice_for_facility(facility: str) -> str:
     role = "ground" if "ground" in f else "approach" if ("approach" in f or "departure" in f) else "tower"
     pool = CONTROLLERS[role]
     return pool[int(hashlib.sha1(f.encode()).hexdigest(), 16) % len(pool)]
+
+
+PILOT_KEYS = [f"p{i}" for i in range(1, 16)]
+
+
+def pilot_voice_id(key: str) -> str:
+    """Voice of an aircraft. The 15 pilot voices are re-shuffled between aircraft each (UTC) day, so the same
+    aircraft doesn't always sound like the same person, but it stays consistent through a whole day."""
+    if key not in PILOT_KEYS:
+        return VOICES.get(key, VOICES["p1"])
+    order = PILOT_KEYS[:]
+    random.Random(datetime.utcnow().date().toordinal()).shuffle(order)
+    return VOICES[order[PILOT_KEYS.index(key)]]
 
 
 def pitch_for(voice_id: str, controller: bool) -> float:
@@ -366,7 +386,7 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
         parts = []
         for who, text in lines:
             key = "atc" if who == "atc" else voice
-            vid = voice_for_facility(facility) if who == "atc" else VOICES.get(voice, VOICES["p1"])
+            vid = voice_for_facility(facility) if who == "atc" else pilot_voice_id(voice)
             sp = SPEED.get(key, 1.0)
             rng_h = random.Random()
             text, sp = humanize(text, who == "atc", rng_h), _jitter(sp, rng_h)
@@ -380,7 +400,7 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
         return _encode(np.concatenate(parts[:-1]))
     try:
         db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
-        mp3 = _cached(f"v8|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached(f"v8|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines) + "|" + pilot_voice_id(voice), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)
