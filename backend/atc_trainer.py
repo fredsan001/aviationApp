@@ -722,7 +722,13 @@ async def transmit(session_id: str, req: TransmitReq):
     last_atc = next((t.get("text", "") for t in reversed(transcript) if t.get("role") == "atc"), "")
     readback = bool(re.search(r"cleared|line up|taxi|hold short|hold position|cross|contact|go around|extend|enter|report|maintain|turn|follow",
                               last_atc, re.I)) and len(req.message.split()) <= 25
-    if atc_text and len(atc_text.split()) > 6 and not readback and not s.get("ctaf") \
+    # ...nor when the pilot reports a position / asks for the runway, nor when the reply itself is time-critical
+    # (hold position, traffic, takeoff/landing clearance, go around): a delayed answer there is dangerous and confusing
+    critical = bool(re.search(r"takeoff|take off|cleared to land|cleared for the option|touch and go|line up|hold position|traffic|go around|runway",
+                              atc_text or "", re.I)) or bool(re.search(
+        r"ready|departure|takeoff|take off|final|short final|inbound|downwind|base|midfield|abeam|landing|touch and go|full stop|option|holding short",
+        req.message, re.I))
+    if atc_text and len(atc_text.split()) > 6 and not readback and not critical and not s.get("ctaf") \
             and random.random() < {"none": 0, "low": 0.08, "medium": 0.22, "high": 0.4}.get(lvl, 0):
         acft = doc["aircraft_type"].split()[0]
         sb = f"{acft} {doc['callsign_phonetic']}, standby."

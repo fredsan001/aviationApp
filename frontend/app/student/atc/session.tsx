@@ -564,7 +564,7 @@ export default function Session() {
           markBusy(r.duration_ms || 3000, r.atc, 'atc');
           if (!r.wrong_station) expectReply(r.atc);
         };
-        if (r.standby) {
+        if (r.standby && !pausedRef.current) {
           // Busy controller: "standby" now, the actual reply a few seconds later
           playClip(r.standby.audio_base64);
           markBusy(r.standby.duration_ms || 1800, r.standby.text, 'atc');
