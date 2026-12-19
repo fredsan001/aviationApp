@@ -270,7 +270,7 @@ export default function Session() {
       markBusy(r.duration_ms, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
       const now = Date.now();
       agentsRef.current = agentsRef.current.map((a) => (a.id === ev.agent.id
-        ? { ...a, hotFrom: now, hotUntil: now + r.duration_ms, awaitCall: false, holdUntil: a.stage === 'hold' ? now + r.duration_ms + 1500 : a.holdUntil } : a));
+        ? { ...a, hotFrom: now, hotUntil: now + r.duration_ms, awaitCall: false, holdUntil: a.stage === 'hold' || a.stage === 'out' ? now + r.duration_ms + 1500 : a.holdUntil } : a));
       setChatter((cc) => [...cc, ...r.lines.map((l: any) => ({ role: 'traffic', who: l.who, text: l.text, facility: r.facility }))].slice(-30));
     } catch { release(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -122,7 +122,10 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
       for (const o of agents) if (o.id !== a.id && (o.stage === 'out' || o.stage === 'hold') && o.s > a.s) limit = Math.min(limit, o.s - GAP_M);
       if (studentS !== null && studentS > a.s) limit = Math.min(limit, studentS - GAP_M);
       if (a.s < conflictS && inboundOnShared) limit = Math.min(limit, a.s);
-      a.s = Math.max(a.s, Math.min(limit, a.s + step));
+      // A new departure stays at the ramp until its taxi call has actually been heard (it rolls only afterwards)
+      const callPending = !a.fired.includes('out:0') || a.awaitCall || now < a.holdUntil;
+      if (a.awaitCall && now > (a.callAt ?? now) + 35000) a.awaitCall = false;   // safety (> the 30 s the call may wait for a free frequency)
+      if (!callPending) a.s = Math.max(a.s, Math.min(limit, a.s + step));
       // Held at the ramp for an inbound aircraft: Ground must say so (after its taxi call), and release it afterwards
       const yielding = a.s < conflictS && inboundOnShared;
       if (a.fired.includes('out:0')) {
@@ -176,7 +179,12 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
     // Phase transmissions when an aircraft reaches a waypoint
     if (a.stage !== 'hold' && a.stage !== 'done') {
       const c2 = plan.d[a.stage];
-      for (const e of evList(a)) if (e.stage === a.stage && c2[e.idx] <= a.s + 0.5) fire(a, a.stage, e.idx);
+      for (const e of evList(a)) if (e.stage === a.stage && c2[e.idx] <= a.s + 0.5) {
+        const before = events.length;
+        fire(a, a.stage, e.idx);
+        // first taxi call: the aircraft waits for it (released when the call is heard, or cannot be)
+        if (a.stage === 'out' && e.idx === 0 && events.length > before) { events[events.length - 1].hold = true; a.awaitCall = true; a.callAt = now; }
+      }
     }
     const pp = pathOf(a.stage === 'done' ? 'dep' : a.stage);
     const p = posAt(plan[pp], plan.d[pp], a.s);
