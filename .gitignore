@@ -84,3 +84,6 @@ credentials.json
 
 # Local test credentials (do not deploy)
 memory/test_credentials.md
+.env
+.env.*
+*.env
