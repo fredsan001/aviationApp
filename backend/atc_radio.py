@@ -53,9 +53,9 @@ CONTROLLERS = {
 PITCH = {"XrExE9yKIg1WjnnlVkGX": 0.95, "EXAVITQu4vr4xnSDxMaL": 0.95, "nPczCjzI2devNBz1zQrb": 0.93,
          "pqHfZKP75CvOlQylNhV4": 0.92, "bIHbv24MWmeRgasZH58o": 0.90}
 MODEL = "eleven_multilingual_v2"
-SPEED = {"atc": 1.85, "pilot": 1.75, "atis": 0.95,
-         "p1": 1.70, "p2": 1.80, "p3": 1.85, "p4": 1.75, "p5": 1.80,
-         "p6": 1.75, "p7": 1.80, "p8": 1.70, "p9": 1.80, "p10": 1.75}
+SPEED = {"atc": 1.50, "pilot": 1.45, "atis": 0.95,
+         "p1": 1.40, "p2": 1.50, "p3": 1.50, "p4": 1.45, "p5": 1.50,
+         "p6": 1.45, "p7": 1.50, "p8": 1.40, "p9": 1.50, "p10": 1.45}
 TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
 TTS_STABILITY = 0.85  # steadier, flatter delivery like a real controller
 
