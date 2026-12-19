@@ -1,8 +1,8 @@
 """ATC Trainer radio audio: ElevenLabs TTS + VHF radio chain + ambient traffic clips.
 
-Chain (trainer only, classic simulator untouched): deep, fast, steady TTS voice (per-facility /
-per-aircraft voices) -> hard transmitter saturation -> narrow VHF band-pass (~380-2450 Hz) ->
-low-rate codec grit -> carrier flutter -> crackle -> receiver hiss -> squelch bursts at key-up/release.
+Chain (trainer only, classic simulator untouched): natural TTS voice (per-facility / per-aircraft
+voices, ~1.5x) -> soft transmitter saturation -> EQ matched to a reference radio recording ->
+light codec grit -> carrier flutter -> crackle -> receiver hiss -> squelch bursts at key-up/release.
 """
 import base64
 import hashlib
@@ -45,19 +45,18 @@ VOICES = {
 }
 # Controllers: one voice per facility (stable hash), so every position sounds like a different person
 CONTROLLERS = {
-    "ground": ["TxGEqnHWrfWFTfGW9XjX", "nPczCjzI2devNBz1zQrb", "cjVigY5qzO86Huf0OWal", "XrExE9yKIg1WjnnlVkGX"],  # Josh, Brian, Eric, Matilda
-    "tower": ["pNInz6obpgDQGcFmaJgB", "pqHfZKP75CvOlQylNhV4", "iP95p4xoKVk53GoZ742B", "XrExE9yKIg1WjnnlVkGX"],    # Adam, Bill, Chris, Matilda
-    "approach": ["onwK4e9ZLuTAKqWW03F9", "nPczCjzI2devNBz1zQrb", "cjVigY5qzO86Huf0OWal", "bIHbv24MWmeRgasZH58o"],  # Daniel, Brian, Eric, Will
+    "ground": ["nPczCjzI2devNBz1zQrb", "TxGEqnHWrfWFTfGW9XjX", "cjVigY5qzO86Huf0OWal", "XrExE9yKIg1WjnnlVkGX"],  # Brian, Josh, Eric, Matilda
+    "tower": ["nPczCjzI2devNBz1zQrb", "pNInz6obpgDQGcFmaJgB", "pqHfZKP75CvOlQylNhV4", "iP95p4xoKVk53GoZ742B"],    # Brian, Adam, Bill, Chris
+    "approach": ["nPczCjzI2devNBz1zQrb", "onwK4e9ZLuTAKqWW03F9", "cjVigY5qzO86Huf0OWal", "bIHbv24MWmeRgasZH58o"],  # Brian, Daniel, Eric, Will
 }
-# Pitch factor applied after TTS (lower = deeper). Default controller 0.86, pilot 0.88
-PITCH = {"XrExE9yKIg1WjnnlVkGX": 0.95, "EXAVITQu4vr4xnSDxMaL": 0.95, "nPczCjzI2devNBz1zQrb": 0.93,
-         "pqHfZKP75CvOlQylNhV4": 0.92, "bIHbv24MWmeRgasZH58o": 0.90}
+# Optional pitch factor after TTS (1.0 = untouched; shifting the pitch made voices sound artificial)
+PITCH = {}
 MODEL = "eleven_multilingual_v2"
-SPEED = {"atc": 1.50, "pilot": 1.45, "atis": 0.95,
-         "p1": 1.40, "p2": 1.50, "p3": 1.50, "p4": 1.45, "p5": 1.50,
-         "p6": 1.45, "p7": 1.50, "p8": 1.40, "p9": 1.50, "p10": 1.45}
+SPEED = {"atc": 1.55, "pilot": 1.50, "atis": 0.95,
+         "p1": 1.50, "p2": 1.50, "p3": 1.50, "p4": 1.50, "p5": 1.50,
+         "p6": 1.50, "p7": 1.50, "p8": 1.50, "p9": 1.50, "p10": 1.50}
 TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
-TTS_STABILITY = 0.85  # steadier, flatter delivery like a real controller
+TTS_STABILITY = 0.5  # natural intonation (higher values sounded flat / robotic)
 
 
 def eleven_key() -> Optional[str]:
@@ -75,7 +74,7 @@ def voice_for_facility(facility: str) -> str:
 
 
 def pitch_for(voice_id: str, controller: bool) -> float:
-    return PITCH.get(voice_id, 0.86 if controller else 0.88)
+    return PITCH.get(voice_id, 1.0)
 
 
 # ---------------------------------------------------------------- codec
@@ -184,7 +183,34 @@ def radioize_atis(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, 
     return np.tanh(out * 1.3) / np.tanh(1.3)
 
 
-HISS_DB = -36.0  # receiver hiss; identical inside transmissions and in the gaps of an exchange
+HISS_DB = -40.0  # receiver hiss under every transmission
+# Long-term spectrum (dB per 1/3-octave band, 0 = loudest) of the reference radio recording, bands in Hz
+_EQ_BANDS = np.array([200, 300, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000], float)
+_EQ_TARGET = np.array([-10.8, -9.7, -5.9, 0.0, -0.6, -8.2, -9.8, -7.5, -5.1, -9.7, -10.1, -13.0, -28.1, -31.8])
+
+
+def _band_levels(x: np.ndarray) -> np.ndarray:
+    fl = 2048
+    n = len(x) // fl
+    if n < 2:
+        return _EQ_TARGET.copy()
+    fr = x[:n * fl].reshape(n, fl)
+    db = 20 * np.log10(np.sqrt((fr ** 2).mean(1)) + 1e-9)
+    act = db > np.percentile(db, 95) - 25
+    p = (np.abs(np.fft.rfft(fr[act] * np.hanning(fl), axis=1)) ** 2).mean(0)
+    fq = np.fft.rfftfreq(fl, 1 / SR)
+    out = np.array([10 * np.log10(p[(fq >= c / 2 ** (1 / 6)) & (fq < c * 2 ** (1 / 6))].sum() + 1e-12) for c in _EQ_BANDS])
+    return out - out.max()
+
+
+def _eq_to_reference(x: np.ndarray) -> np.ndarray:
+    """Shape the voice so its long-term spectrum matches the reference radio (adaptive per voice)."""
+    g = np.clip(_EQ_TARGET - _band_levels(x), -14, 12)
+    fq = np.fft.rfftfreq(len(x), 1 / SR)
+    gi = np.interp(np.log(np.maximum(fq, 1)), np.log(_EQ_BANDS), g)
+    gi[fq < 150] -= np.clip((150 - fq[fq < 150]) / 150 * 18, 0, 18)
+    gi[fq > 4500] -= np.clip((fq[fq > 4500] - 4500) / 1000 * 10, 0, 30)
+    return np.fft.irfft(np.fft.rfft(x) * 10 ** (gi / 20), n=len(x))
 
 
 def _crush(v: np.ndarray, hz: float) -> np.ndarray:
@@ -193,20 +219,20 @@ def _crush(v: np.ndarray, hz: float) -> np.ndarray:
 
 
 def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, controller: bool = False) -> np.ndarray:
-    """One keyed transmission, heavily-compressed VHF: hard saturation, narrow band, low-rate codec grit,
-    carrier flutter, crackle, constant hiss under the whole transmission and squelch bursts at key-up/release.
-    Far aircraft are weaker, noisier and crackle more; the controller is louder and steadier."""
+    """One keyed transmission: natural voice + moderate VHF character (soft saturation, reference-matched
+    spectrum, light codec grit, flutter, crackle, constant hiss, squelch bursts at key-up/release).
+    Far aircraft are weaker and noisier; the controller is louder and steadier."""
     rng = rng or np.random.default_rng()
     if len(voice) < SR // 10:
         return voice
     d = 2.0 if dist_nm is None else max(0.0, min(12.0, dist_nm))
     v = voice / (np.max(np.abs(voice)) + 1e-9)
-    drive = 4.5 + (0 if controller else 0.3 * d)
+    drive = 3.2 + (0 if controller else 0.1 * d)
     v = np.tanh(v * drive) / np.tanh(drive)                    # transmitter saturation
-    v = _bandpass(v, 380, 2450)                                # narrow VHF band
-    v = 0.6 * v + 0.4 * _crush(v, 7000)                        # low-rate codec grit
+    v = _eq_to_reference(v)
+    v = 0.85 * v + 0.15 * _crush(v, 7000)                      # light codec grit
     t = np.arange(len(v)) / SR
-    v *= 1 + (0.12 + (0 if controller else 0.01 * d)) * np.sin(2 * np.pi * rng.uniform(5, 9) * t + rng.uniform(0, 6))
+    v *= 1 + 0.08 * np.sin(2 * np.pi * rng.uniform(5, 9) * t + rng.uniform(0, 6))
     v *= 10 ** ((-10 if controller else -11.5 - 0.5 * d) / 20) / (np.sqrt(np.mean(v ** 2)) + 1e-12)
     if not controller and d > 4:                               # brief fades on weak signals
         for _ in range(int(rng.integers(1, 2 + int(d // 4)))):
@@ -214,13 +240,15 @@ def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, contr
             w = int(SR * rng.uniform(0.05, 0.12))
             v[c:c + w] *= np.linspace(1, 0.15, w // 2).tolist() + np.linspace(0.15, 1, w - w // 2).tolist()
     out = np.concatenate([np.zeros(int(SR * 0.10)), v, np.zeros(int(SR * 0.09))])
-    for i in rng.integers(0, max(1, len(out) - 40), int(len(out) * (0.8 + (0 if controller else 0.15 * d)) / 1000)):
+    for i in rng.integers(0, max(1, len(out) - 40), int(len(out) * (0.5 + (0 if controller else 0.1 * d)) / 1000)):
         out[i:i + int(rng.integers(3, 25))] += rng.uniform(-0.5, 0.5)          # crackle
-    sq = _noise(int(SR * 0.06), rng, -9) * np.hanning(int(SR * 0.06))          # squelch 'chhk'
+    sq = _noise(int(SR * 0.06), rng, -10) * np.hanning(int(SR * 0.06))         # squelch 'chhk'
     out[:len(sq)] += sq
     out[-len(sq):] += sq
     out += _noise(len(out), rng, HISS_DB + (0 if controller else 0.9 * d))     # receiver hiss
-    return np.tanh(out * 1.4) / np.tanh(1.4)
+    out = np.tanh(out * 1.4) / np.tanh(1.4)
+    fq = np.fft.rfftfreq(len(out), 1 / SR)
+    return np.fft.irfft(np.fft.rfft(out) * np.where(fq > 3600, (3600 / np.maximum(fq, 1)) ** 6, 1), n=len(out))
 
 
 def heterodyne(rng=None) -> np.ndarray:
@@ -320,7 +348,7 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
         return _encode(np.concatenate(parts[:-1]))
     try:
         db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
-        mp3 = _cached(f"v6|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached(f"v7|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)
