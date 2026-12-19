@@ -7,11 +7,13 @@ export interface Agent {
   id: string; cs: string; type: string; voice: string; kind: 'dep' | 'arr' | 'ovf'; flavor: string; laps: number;
   stage: Stage; s: number; fired: string[]; holdUntil: number;
   giveWay?: boolean; hotFrom: number; hotUntil: number; blinkUntil?: number;
+  awaitCall?: boolean; callAt?: number; // waiting for its (audible) takeoff-clearance call before rolling
   pos: { lat: number; lon: number; hdg: number; alt: number };
 }
-export interface TrafficEvent { agent: Agent; key: string; fac: string; giveWay?: boolean }
+export interface TrafficEvent { agent: Agent; key: string; fac: string; giveWay?: boolean; hold?: boolean }
 
 const GAP_M = 70;            // queue spacing behind another aircraft on the taxiway
+const APPROACH_BUFFER_M = 5000; // an aircraft this close to final blocks the runway for departures
 const HOLD_DEFAULT_MS = 9000; // time at the hold short when nobody hears the Tower exchange
 
 export function cumDist(path: RoutePt[]) {
@@ -69,17 +71,32 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
   const finalS = plan.d.arr[plan.final];
   const conflictS = plan.d.out[plan.conflict];
   const waitS = plan.d.in[plan.wait];
-  const runwayBusy = agents.some((a) => a.stage === 'arr' && a.s >= finalS);
+  // The runway is occupied by an aircraft on short final / landing roll, or by a departure that has not lifted off yet
+  const liftS = plan.d.dep[Math.min(2, plan.d.dep.length - 1)] ?? 0;
+  // (an arrival counts from ~2 km before the final fix: a departure needs time to roll and clear before it lands)
+  // Also busy when another aircraft was already cleared at the hold line and is about to roll (checked per aircraft below)
+  const runwayBusyFor = (id: string) => agents.some((a) => a.id !== id && (
+    (a.stage === 'arr' && a.s >= finalS - APPROACH_BUFFER_M) || (a.stage === 'dep' && a.s < liftS) ||
+    (a.stage === 'hold' && a.fired.includes('hold:h'))));
   const laneBusy = agents.some((a) => a.stage === 'out' && a.s < conflictS + GAP_M) || (studentS !== null && studentS < conflictS + GAP_M);
   // An arriving aircraft past its wait point is using the shared ramp segment: departures stay at the ramp
   const inboundOnShared = agents.some((a) => a.stage === 'in' && a.s > waitS - 1);
   const evList = (a: Agent) => plan.events[`${a.kind}:${a.flavor}`] || [];
+  // One-off radio calls that keep what an aircraft does and what is said on the radio in step
+  const say = (a: Agent, tag: string, key: string, fac: string, giveWay = false) => {
+    if (a.fired.includes(tag)) return;
+    a.fired = [...a.fired, tag];
+    events.push({ agent: a, key, fac, giveWay });
+  };
   const fire = (a: Agent, stage: Stage, idx: number | undefined) => {
     const tag = `${stage}:${idx ?? 'h'}`;
     if (a.fired.includes(tag)) return;
     const ev = evList(a).find((e: any) => e.stage === stage && (stage === 'hold' || e.idx === idx));
     a.fired = [...a.fired, tag];
-    if (ev) events.push({ agent: a, key: ev.key, fac: ev.fac, giveWay: a.giveWay });
+    if (ev) {
+      if (ev.key === 'arr_gnd' && a.giveWay) a.fired = [...a.fired, 'yield:in'];   // that call already says "give way"
+      events.push({ agent: a, key: ev.key, fac: ev.fac, giveWay: a.giveWay });
+    }
   };
 
   const next = agents.map((orig) => {
@@ -94,15 +111,44 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
       if (studentS !== null && studentS > a.s) limit = Math.min(limit, studentS - GAP_M);
       if (a.s < conflictS && inboundOnShared) limit = Math.min(limit, a.s);
       a.s = Math.max(a.s, Math.min(limit, a.s + step));
-      if (a.s >= outEnd - 1) { a.stage = 'hold'; a.holdUntil = now + HOLD_DEFAULT_MS; fire(a, 'hold', undefined); }
+      // Held at the ramp for an inbound aircraft: Ground must say so (after its taxi call), and release it afterwards
+      const yielding = a.s < conflictS && inboundOnShared;
+      if (a.fired.includes('out:0')) {
+        if (yielding) say(a, 'yield:out', 'gnd_hold_out', 'Ground', true);
+        else if (a.fired.includes('yield:out')) say(a, 'resume:out', 'gnd_resume_out', 'Ground');
+      }
+      if (a.s >= outEnd - 1) { a.stage = 'hold'; a.holdUntil = now + HOLD_DEFAULT_MS; }
     } else if (a.stage === 'hold') {
-      if (now >= a.holdUntil && !runwayBusy) { a.stage = 'dep'; a.s = 0; }
+      // The takeoff clearance is only given when the runway is really free; otherwise "hold short, traffic ..."
+      const holdEv = evList(a).find((e: any) => e.stage === 'hold');
+      const rwyClear = !runwayBusyFor(a.id);
+      if (!a.fired.includes('hold:h')) {
+        if (rwyClear) {
+          if (a.fired.includes('hold:wait') && holdEv?.key === 'dep_twr') {
+            a.fired = [...a.fired, 'hold:h'];
+            events.push({ agent: a, key: 'dep_twr_hw', fac: holdEv.fac, hold: true });
+            a.awaitCall = true; a.callAt = now;
+          } else {
+            const before = events.length;
+            fire(a, 'hold', undefined);
+            if (events.length > before) { events[events.length - 1].hold = true; a.awaitCall = true; a.callAt = now; }
+          }
+        } else if (holdEv && holdEv.fac !== 'CTAF') {
+          say(a, 'hold:wait', 'twr_hold', holdEv.fac);
+        }
+      }
+      if (a.awaitCall && now > (a.callAt ?? now) + 25000) a.awaitCall = false;   // safety: never stay stuck waiting for a call
+      if (a.fired.includes('hold:h') && now >= a.holdUntil && rwyClear && !a.awaitCall) { a.stage = 'dep'; a.s = 0; }
     } else if (a.stage === 'in') {
       let limit = a.s <= waitS && laneBusy ? waitS : cd[cd.length - 1];
       // Queue behind the aircraft ahead on the taxi-in route
       for (const o of agents) if (o.id !== a.id && o.stage === 'in' && o.s > a.s) limit = Math.min(limit, o.s - GAP_M);
       limit = Math.max(a.s, limit);
       a.s = Math.min(limit, a.s + step);
+      // Stopped to give way: Ground must have said so (the first call already does when giveWay was set on entry)
+      const stopped = a.s >= waitS - 1 && a.s <= waitS && laneBusy;
+      if (stopped) { a.giveWay = true; say(a, 'yield:in', 'gnd_hold', 'Ground', true); }
+      else if (a.fired.includes('yield:in') && !laneBusy) say(a, 'resume:in', 'gnd_resume_in', 'Ground');
       if (a.s >= cd[cd.length - 1]) a.stage = 'done';
     } else {
       a.s = Math.min(cd[cd.length - 1], a.s + step);

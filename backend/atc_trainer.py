@@ -286,6 +286,7 @@ class TransmitReq(BaseModel):
     frequency: Optional[str] = None
     is_text: bool = False  # pilot typed instead of spoke
     position: Optional[str] = None  # aircraft position label shown on the map
+    traffic: Optional[List[dict]] = None  # simulated aircraft the pilot sees on the map: [{cs, type, state}]
 
 
 class TuneReq(BaseModel):
@@ -557,6 +558,21 @@ def _freq_words(f: str) -> str:
     return " ".join("point" if c == "." else _PHON.get(c, c) for c in f)
 
 
+def _traffic_block(traffic: Optional[List[dict]]) -> str:
+    """Tell the controller model which simulated aircraft exist, so clearances stay coherent with the map."""
+    rows = []
+    for t in (traffic or [])[:8]:
+        if isinstance(t, dict) and t.get("state"):
+            rows.append(f"- {str(t.get('type', 'aircraft'))[:20]} {str(t.get('cs', ''))[:12]}: {str(t['state'])[:60]}")
+    if not rows:
+        return "\n\nOTHER TRAFFIC: none at the moment. Do not mention any other aircraft."
+    return ("\n\nOTHER TRAFFIC (simulated aircraft the pilot can see on the map; they are real for you):\n" + "\n".join(rows) +
+            "\nTRAFFIC RULES: never clear the pilot to take off, land, enter or cross a runway while an aircraft is rolling for takeoff, "
+            "on short final or landing; instead say 'hold short runway <X>, traffic <on final / departing>' (or 'hold position, give way to ...' on the "
+            "taxiway) and give the clearance on the pilot's NEXT transmission once the list no longer shows a conflict. "
+            "Mention only aircraft listed above, never invent others. In the Spanish instructor comment briefly explain why the pilot had to wait.")
+
+
 @router.post("/sessions/{session_id}/transmit")
 async def transmit(session_id: str, req: TransmitReq):
     doc = await _get_session(session_id)
@@ -567,6 +583,7 @@ async def transmit(session_id: str, req: TransmitReq):
 
     tuned = req.frequency or doc.get("tuned_frequency")
     transcript = doc.get("transcript", [])
+    n0 = len(transcript)  # only lines added after this point are written back ($push), never the whole list
 
     # Deterministic frequency rule: wrong frequency -> no correct response
     if tuned and not _freq_equal(tuned, doc["active_frequency"]):
@@ -590,8 +607,8 @@ async def transmit(session_id: str, req: TransmitReq):
             hint = why + f"{doc['active_facility']} está en {doc['active_frequency']}. Sintoniza esa frecuencia y vuelve a llamar."
             transcript.append({"role": "instructor", "text": hint, "ts": datetime.utcnow().isoformat()})
         await _db.atc_sessions_v2.update_one(
-            {"id": session_id}, {"$set": {"transcript": transcript, "updated_at": datetime.utcnow()},
-                                 "$push": {"radio_stats.wrong_freq": tuned}}
+            {"id": session_id}, {"$set": {"updated_at": datetime.utcnow()},
+                                 "$push": {"radio_stats.wrong_freq": tuned, "transcript": {"$each": transcript[n0:]}}}
         )
         return {
             "no_response": not other,
@@ -619,7 +636,8 @@ async def transmit(session_id: str, req: TransmitReq):
                      "seguido de tu matrícula abreviada.") if doc["mode"] == "guided" else ""
             if instr:
                 transcript.append({"role": "instructor", "text": instr, "ts": datetime.utcnow().isoformat()})
-            await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"transcript": transcript, "updated_at": datetime.utcnow()}})
+            await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"updated_at": datetime.utcnow()},
+                                                                 "$push": {"transcript": {"$each": transcript[n0:]}}})
             return {"no_response": False, "atc": "", "audio_base64": None, "duration_ms": 0,
                     "facility": doc["active_facility"], "frequency": doc["active_frequency"], "handoff": None,
                     "instructor": instr, "objectives": doc["objectives"], "session_complete": False, "advisory_reply": True}
@@ -655,6 +673,8 @@ async def transmit(session_id: str, req: TransmitReq):
             flow=s["flow"].format(atc=ap["atc_name"], runway=ap["runway"], taxi=s.get("taxi", ""),
                                   gnd=f.get("Ground", ""), twr=f.get("Tower", "")),
         )
+    if not s.get("ctaf"):
+        user += _traffic_block(req.traffic)
     result = await _llm_json(JSON_SYS, user) or {}
 
     atc_text = "" if s.get("ctaf") else (result.get("atc") or "").strip()
@@ -724,11 +744,11 @@ async def transmit(session_id: str, req: TransmitReq):
     await _db.atc_sessions_v2.update_one(
         {"id": session_id},
         {"$set": {
-            "transcript": transcript, "objectives": objs,
+            "objectives": objs,
             "active_facility": next_facility, "active_frequency": next_freq,
             "complete": session_complete,
             "updated_at": datetime.utcnow(),
-        }},
+        }, "$push": {"transcript": {"$each": transcript[n0:]}}},
     )
     return {
         "no_response": False,
@@ -796,12 +816,11 @@ async def traffic_advisory(session_id: str, req: AdvisoryReq):
     audio, ms = (None, 0)
     if voice_enabled():
         audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True))
-    transcript = doc.get("transcript", [])
-    transcript.append({"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility})
+    line = {"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility}
     await _db.atc_sessions_v2.update_one(
         {"id": session_id},
-        {"$set": {"transcript": transcript, "pending_advisory": {"cs": t.get("cs"), "text": text}},
-         "$push": {"radio_stats.advisories": {"cs": t.get("cs"), "text": text, "correct": None}}})
+        {"$set": {"pending_advisory": {"cs": t.get("cs"), "text": text}},
+         "$push": {"transcript": line, "radio_stats.advisories": {"cs": t.get("cs"), "text": text, "correct": None}}})
     return {"atc": text, "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms([("atc", text)]),
             "facility": facility, "cs": t.get("cs")}
 
@@ -824,9 +843,8 @@ async def nudge(session_id: str, req: NudgeReq):
     audio, ms = (None, 0)
     if voice_enabled():
         audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True))
-    transcript = doc.get("transcript", [])
-    transcript.append({"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility, "nudge": req.level})
-    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"transcript": transcript},
+    line = {"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility, "nudge": req.level}
+    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$push": {"transcript": line},
                                                              "$inc": {"radio_stats.unanswered": 1}})
     return {"atc": text, "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms([("atc", text)]), "facility": facility}
 

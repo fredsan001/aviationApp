@@ -228,10 +228,25 @@ export default function Session() {
     apiService.atcTrainerTrafficPlan(sessionId).then((p) => { planRef.current = preparePlan(p); }).catch(() => {});
   }, [sessionId, level]);
 
-  const onTrafficEvent = useCallback(async (ev: TrafficEvent) => {
+  const trafficRetry = useRef<any[]>([]);
+  useEffect(() => () => { trafficRetry.current.forEach(clearTimeout); }, []);
+  const onTrafficEventRef = useRef<(ev: TrafficEvent, attempt?: number) => void>(() => {});
+
+  const onTrafficEvent = useCallback(async (ev: TrafficEvent, attempt = 0) => {
     const freq = sc?.frequencies?.[ev.fac];
+    // The aircraft waits for its takeoff clearance call; once the call is heard (or cannot be) it may roll
+    const release = () => {
+      if (ev.hold) agentsRef.current = agentsRef.current.map((a) => (a.id === ev.agent.id ? { ...a, awaitCall: false } : a));
+    };
+    // Not tuned to that controller: the student simply cannot hear it (as in real life)
+    if (!freq || !sameFreq(freqRef.current, freq)) { release(); return; }
     const b = busyRef.current;
-    if (!freq || pendingReply.current || !sameFreq(freqRef.current, freq) || sendingRef.current || recRef.current || (b && b.until > Date.now())) return;
+    // Tuned but the frequency is in use: wait for a gap like a real pilot/controller instead of dropping the call
+    if (pendingReply.current || sendingRef.current || recRef.current || (b && b.until > Date.now())) {
+      if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
+      else release();
+      return;
+    }
     const token = freqToken.current;
     const c = planRef.current?.center;
     const dist = c ? Math.hypot((ev.agent.pos.lat - c.lat) * 60, (ev.agent.pos.lon - c.lon) * 60 * Math.cos((c.lat * Math.PI) / 180)) : 2;
@@ -239,16 +254,22 @@ export default function Session() {
       const r = await apiService.atcTrainerRadioClip(sessionId!, { key: ev.key, cs: ev.agent.cs, give_way: !!ev.giveWay, dist_nm: dist,
         cross: level === 'high' && Math.random() < 0.06 });
       const b2 = busyRef.current;
-      if (token !== freqToken.current || sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) return;
+      if (token !== freqToken.current) { release(); return; }
+      if (sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) {
+        if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
+        else release();
+        return;
+      }
       playClip(r.audio_base64);
       markBusy(r.duration_ms, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
       const now = Date.now();
       agentsRef.current = agentsRef.current.map((a) => (a.id === ev.agent.id
-        ? { ...a, hotFrom: now, hotUntil: now + r.duration_ms, holdUntil: a.stage === 'hold' ? now + r.duration_ms + 1500 : a.holdUntil } : a));
+        ? { ...a, hotFrom: now, hotUntil: now + r.duration_ms, awaitCall: false, holdUntil: a.stage === 'hold' ? now + r.duration_ms + 1500 : a.holdUntil } : a));
       setChatter((cc) => [...cc, ...r.lines.map((l: any) => ({ role: 'traffic', who: l.who, text: l.text, facility: r.facility }))].slice(-30));
-    } catch { /* ignore */ }
+    } catch { release(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sc, sessionId, level]);
+  onTrafficEventRef.current = onTrafficEvent;
 
   useEffect(() => {
     if (!sc || paused || level === 'none') return;
@@ -295,7 +316,7 @@ export default function Session() {
       const sS = studentSRef.current !== null && studentSRef.current < 5 ? null : studentSRef.current;
       const r = stepAgents(agentsRef.current, plan, BASE_SPEED * timeScale, now, sS);
       agentsRef.current = r.agents;
-      r.events.forEach(onTrafficEvent);
+      r.events.forEach((e) => onTrafficEvent(e));
       setTrafficAc(r.agents);
     }, 1000);
     return () => clearInterval(id);
@@ -418,6 +439,24 @@ export default function Session() {
     return false;
   };
 
+  // What the simulated aircraft are doing right now, so the controller never clears the student into a conflict
+  const trafficSummary = () => {
+    const plan: any = planRef.current;
+    const finalS = plan?.d?.arr?.[plan.final];
+    const liftS = plan?.d?.dep?.[Math.min(2, (plan?.d?.dep?.length || 1) - 1)] ?? 0;
+    return agentsRef.current.map((a) => {
+      let state = '';
+      if (a.stage === 'arr') state = finalS != null && a.s >= finalS ? 'on short final / landing' : 'inbound in the traffic pattern';
+      else if (a.stage === 'loop') state = 'in the traffic pattern';
+      else if (a.stage === 'dep') state = a.s < liftS ? 'rolling for takeoff on the runway' : 'departing, already airborne';
+      else if (a.stage === 'hold') state = 'holding short of the runway';
+      else if (a.stage === 'out') state = 'taxiing out to the runway';
+      else if (a.stage === 'in') state = 'taxiing in from the runway';
+      else if (a.stage === 'ovf') state = 'overflying the area';
+      return { cs: a.cs, type: a.type, state };
+    }).filter((x) => x.state).slice(0, 8);
+  };
+
   const transmit = async (text: string, isText: boolean) => {
     if (!text.trim()) return;
     if (pendingReply.current) {
@@ -437,7 +476,7 @@ export default function Session() {
     awaitRef.current = null;
     try {
       const g = routeAt(sc.geo_route || [], cumRef.current, tSec);
-      const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label });
+      const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label, traffic: trafficSummary() });
       const s = await apiService.atcTrainerGetSession(sessionId!);
       const held = r.standby && r.atc ? r.atc : null;
       setTranscript((s.transcript || []).filter((m: any) => !(held && m.role === 'atc' && m.text === held)));

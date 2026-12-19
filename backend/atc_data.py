@@ -6,6 +6,7 @@ cycle 2612).  Ground routes are read off the geo-referenced FAA airport diagrams
 """
 import json
 import os
+import re
 
 CHART_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "atc_charts")
 with open(os.path.join(CHART_DIR, "charts.json")) as _f:
@@ -23,6 +24,14 @@ _W = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "five
 
 def rwy_words(r: str) -> str:
     return " ".join(_W.get(c, c) for c in r)
+
+
+def wind_words(ap: dict) -> str:
+    """Spoken wind taken from the airport weather, so traffic calls never contradict the ATIS."""
+    m = re.search(r"Wind (\d{3}) at (\d+)", ap.get("weather", ""))
+    if not m:
+        return "calm"
+    return f"{' '.join(_W[c] for c in m.group(1))} at {' '.join(_W[c] for c in m.group(2))}"
 
 
 def _pt(lat, lon, alt, hdg, spd, label=""):
@@ -571,8 +580,7 @@ def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str) 
     T, C = ac["type"], ac["words"]
     S = " ".join(C.split()[-2:])                      # abbreviated callsign after first contact
     t = f"{A} traffic"
-    w = _rnd.choice(["two seven zero at eight", "two six zero at seven", "calm", "two niner zero at six"]) if ap["icao"] != "KVNY" \
-        else _rnd.choice(["one six zero at seven", "one five zero at six", "one seven zero at five", "calm"])
+    w = wind_words(ap)
     x = "Delta" if ap["icao"] == "KVNY" else "Alpha"
     P, G = "pilot", "atc"
     m = {
@@ -605,6 +613,13 @@ def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str) 
                        (P, f"Holding position, {S}."),
                        (G, f"{T} {S}, continue taxi via Alpha."),
                        (P, f"Continue via Alpha, {S}.")]],
+        "gnd_hold": [[(G, f"{T} {S}, hold position, give way to the taxiing traffic on Alpha."), (P, f"Holding position, {S}.")]],
+        "gnd_resume_in": [[(G, f"{T} {S}, continue taxi to parking via Alpha."), (P, f"Continue to parking, {S}.")]],
+        "gnd_hold_out": [[(G, f"{T} {S}, hold position, give way to the aircraft taxiing in on Alpha."), (P, f"Holding position, {S}.")]],
+        "gnd_resume_out": [[(G, f"{T} {S}, continue taxi via Alpha, hold short runway {R}."), (P, f"Continue via Alpha, hold short {R}, {S}.")]],
+        "twr_hold": [[(P, f"{A} Tower, {T} {C}, holding short runway {R}, ready for departure."),
+                      (G, f"{T} {S}, hold short runway {R}, traffic on final."), (P, f"Holding short {R}, {S}.")]],
+        "dep_twr_hw": [[(G, f"{T} {S}, wind {w}, runway {R}, cleared for takeoff."), (P, f"Cleared for takeoff runway {R}, {S}.")]],
         "dep_monitor": [[(G, f"{T} {S}, monitor Tower one one niner point three." if ap["icao"] == "KVNY" else f"{T} {S}, monitor Tower."),
                          (P, f"Monitor Tower, {S}.")]],
         "dep_twr": [[(P, f"{A} Tower, {T} {C}, holding short runway {R}, ready for departure."),
@@ -637,11 +652,11 @@ def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str) 
                     (G, f"{T} {S}, enter left downwind runway {R}, report midfield."),
                     (P, f"Left downwind {R}, {S}.")]],
         "arr_option": [[(P, f"{T} {S}, midfield left downwind."), (G, f"{T} {S}, runway {R}, cleared for the option."), (P, f"Cleared for the option {R}, {S}.")]],
-        "arr_follow": [[(G, f"{T} {S}, extend downwind, number two, follow the Skyhawk on base."), (P, f"Extend downwind, number two, traffic in sight, {S}.")]],
+        "arr_follow": [[(G, f"{T} {S}, extend downwind, I'll call your base."), (P, f"Extend downwind, {S}.")]],
         "arr_mid": [[(P, f"{A} Tower, {T} {S}, midfield left downwind."), (G, f"{T} {S}, runway {R}, cleared to land."), (P, f"Cleared to land {R}, {S}.")],
-                    [(P, f"{T} {S}, midfield."), (G, f"{T} {S}, number two following a Cessna on base, runway {R}, cleared to land."),
-                     (P, f"Number two, cleared to land, {S}.")]],
-        "arr_ga": [[(G, f"{T} {S}, go around, traffic on the runway."), (P, f"Going around, {S}."),
+                    [(P, f"{T} {S}, midfield."), (G, f"{T} {S}, runway {R}, cleared to land."),
+                     (P, f"Cleared to land {R}, {S}.")]],
+        "arr_ga": [[(G, f"{T} {S}, go around, runway not clear."), (P, f"Going around, {S}."),
                     (G, f"{T} {S}, make left traffic, reenter downwind runway {R}.")]],
         "arr_ga2": [[(P, f"{T} {S}, left downwind again."), (G, f"{T} {S}, runway {R}, cleared to land."), (P, f"Cleared to land, {S}.")]],
         "arr_exit": [[(G, f"{T} {S}, turn left at {x}, contact Ground {gnd_words}."), (P, f"Left at {x}, Ground {gnd_words}, {S}.")],

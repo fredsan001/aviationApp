@@ -450,7 +450,7 @@ export const apiService = {
     const response = await api.get(`/atc/trainer/sessions/${sid}/atis`, { timeout: 90000 });
     return response.data;
   },
-  atcTrainerTransmit: async (sid: string, data: { message: string; frequency?: string; is_text?: boolean; position?: string }) => {
+  atcTrainerTransmit: async (sid: string, data: { message: string; frequency?: string; is_text?: boolean; position?: string; traffic?: { cs: string; type: string; state: string }[] }) => {
     const response = await api.post(`/atc/trainer/sessions/${sid}/transmit`, data, { timeout: 90000 });
     return response.data;
   },
