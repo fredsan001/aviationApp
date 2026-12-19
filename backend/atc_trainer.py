@@ -567,6 +567,7 @@ async def transmit(session_id: str, req: TransmitReq):
 
     tuned = req.frequency or doc.get("tuned_frequency")
     transcript = doc.get("transcript", [])
+    n0 = len(transcript)  # only lines added after this point are written back ($push), never the whole list
 
     # Deterministic frequency rule: wrong frequency -> no correct response
     if tuned and not _freq_equal(tuned, doc["active_frequency"]):
@@ -590,8 +591,8 @@ async def transmit(session_id: str, req: TransmitReq):
             hint = why + f"{doc['active_facility']} está en {doc['active_frequency']}. Sintoniza esa frecuencia y vuelve a llamar."
             transcript.append({"role": "instructor", "text": hint, "ts": datetime.utcnow().isoformat()})
         await _db.atc_sessions_v2.update_one(
-            {"id": session_id}, {"$set": {"transcript": transcript, "updated_at": datetime.utcnow()},
-                                 "$push": {"radio_stats.wrong_freq": tuned}}
+            {"id": session_id}, {"$set": {"updated_at": datetime.utcnow()},
+                                 "$push": {"radio_stats.wrong_freq": tuned, "transcript": {"$each": transcript[n0:]}}}
         )
         return {
             "no_response": not other,
@@ -619,7 +620,8 @@ async def transmit(session_id: str, req: TransmitReq):
                      "seguido de tu matrícula abreviada.") if doc["mode"] == "guided" else ""
             if instr:
                 transcript.append({"role": "instructor", "text": instr, "ts": datetime.utcnow().isoformat()})
-            await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"transcript": transcript, "updated_at": datetime.utcnow()}})
+            await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"updated_at": datetime.utcnow()},
+                                                                 "$push": {"transcript": {"$each": transcript[n0:]}}})
             return {"no_response": False, "atc": "", "audio_base64": None, "duration_ms": 0,
                     "facility": doc["active_facility"], "frequency": doc["active_frequency"], "handoff": None,
                     "instructor": instr, "objectives": doc["objectives"], "session_complete": False, "advisory_reply": True}
@@ -724,11 +726,11 @@ async def transmit(session_id: str, req: TransmitReq):
     await _db.atc_sessions_v2.update_one(
         {"id": session_id},
         {"$set": {
-            "transcript": transcript, "objectives": objs,
+            "objectives": objs,
             "active_facility": next_facility, "active_frequency": next_freq,
             "complete": session_complete,
             "updated_at": datetime.utcnow(),
-        }},
+        }, "$push": {"transcript": {"$each": transcript[n0:]}}},
     )
     return {
         "no_response": False,
@@ -796,12 +798,11 @@ async def traffic_advisory(session_id: str, req: AdvisoryReq):
     audio, ms = (None, 0)
     if voice_enabled():
         audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True))
-    transcript = doc.get("transcript", [])
-    transcript.append({"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility})
+    line = {"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility}
     await _db.atc_sessions_v2.update_one(
         {"id": session_id},
-        {"$set": {"transcript": transcript, "pending_advisory": {"cs": t.get("cs"), "text": text}},
-         "$push": {"radio_stats.advisories": {"cs": t.get("cs"), "text": text, "correct": None}}})
+        {"$set": {"pending_advisory": {"cs": t.get("cs"), "text": text}},
+         "$push": {"transcript": line, "radio_stats.advisories": {"cs": t.get("cs"), "text": text, "correct": None}}})
     return {"atc": text, "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms([("atc", text)]),
             "facility": facility, "cs": t.get("cs")}
 
@@ -824,9 +825,8 @@ async def nudge(session_id: str, req: NudgeReq):
     audio, ms = (None, 0)
     if voice_enabled():
         audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True))
-    transcript = doc.get("transcript", [])
-    transcript.append({"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility, "nudge": req.level})
-    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"transcript": transcript},
+    line = {"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility, "nudge": req.level}
+    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$push": {"transcript": line},
                                                              "$inc": {"radio_stats.unanswered": 1}})
     return {"atc": text, "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms([("atc", text)]), "facility": facility}
 
