@@ -570,6 +570,7 @@ def _traffic_block(traffic: Optional[List[dict]]) -> str:
             "\nTRAFFIC RULES: never clear the pilot to take off, land, enter or cross a runway while an aircraft is rolling for takeoff, "
             "on final approach, on short final or landing (any aircraft whose state says 'RUNWAY NOT AVAILABLE'; mention its distance, e.g. 'traffic on downwind' / 'traffic on two mile final'); instead say 'hold short runway <X>, traffic <on final / departing>' (or 'hold position, give way to ...' on the "
             "taxiway) and give the clearance on the pilot's NEXT transmission once the list no longer shows a conflict. "
+            "A clearance you ALREADY gave (see the transcript) stands: when the pilot reads it back, never cancel it or tell them to hold; "
             "Mention only aircraft listed above, never invent others. In the Spanish instructor comment briefly explain why the pilot had to wait.")
 
 
@@ -716,9 +717,15 @@ async def transmit(session_id: str, req: TransmitReq):
     # Busy controller: sometimes "standby" first, the full reply a few seconds later
     standby = None
     lvl = doc.get("traffic_level", "low")
-    if atc_text and not s.get("ctaf") and random.random() < {"none": 0, "low": 0.08, "medium": 0.22, "high": 0.4}.get(lvl, 0):
+    # Never "standby" while the pilot is just reading back a clearance/instruction (the aircraft is already acting on it),
+    # nor on a very short acknowledgement
+    last_atc = next((t.get("text", "") for t in reversed(transcript) if t.get("role") == "atc"), "")
+    readback = bool(re.search(r"cleared|line up|taxi|hold short|hold position|cross|contact|go around|extend|enter|report|maintain|turn|follow",
+                              last_atc, re.I)) and len(req.message.split()) <= 25
+    if atc_text and len(atc_text.split()) > 6 and not readback and not s.get("ctaf") \
+            and random.random() < {"none": 0, "low": 0.08, "medium": 0.22, "high": 0.4}.get(lvl, 0):
         acft = doc["aircraft_type"].split()[0]
-        sb = f"{acft} {doc['callsign_phonetic']}, " + ("hold your request." if lvl == "high" and random.random() < 0.5 else "standby.")
+        sb = f"{acft} {doc['callsign_phonetic']}, standby."
         sb_audio, sb_ms = (None, 0)
         if voice_enabled():
             sb_audio, sb_ms = await run_in_threadpool(atc_radio.speak, sb, facility, "atc", doc.get("radio_realism", True))
