@@ -8,7 +8,7 @@ import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
-import { preparePlan, newAgent, stepAgents, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
+import { preparePlan, newAgent, stepAgents, studentQueueCap, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -135,7 +135,13 @@ export default function Session() {
           if (idx < 0 || objs[idx].status === 'done') return false;
           return !objs.slice(idx + 1).some((o) => o.status !== 'pending');
         });
-        const cap = hold ? cum[Math.min(hold.idx, cum.length - 1)] : cum[cum.length - 1];
+        let cap = hold ? cum[Math.min(hold.idx, cum.length - 1)] : cum[cum.length - 1];
+        // On the shared taxi-out lane the student queues behind aircraft ahead (they already queue behind the student)
+        const nOut = planRef.current?.out?.length;
+        if (nOut && (/departure/.test(sc.id || '') || sc.ctaf) && prev < (cum[nOut - 1] ?? 0)) {
+          const q = studentQueueCap(route, cum, prev, agentsRef.current);
+          if (q !== null) cap = Math.min(cap, q);
+        }
         setHeld(prev >= cap);
         if (prev >= cap) return prev;
         const next = Math.min(cap, prev + timeScale * BASE_SPEED);
@@ -325,7 +331,7 @@ export default function Session() {
   // Student's position on the shared taxi-out lane (traffic behind queues behind the student)
   {
     const nOut = planRef.current?.out?.length;
-    const onLane = !!sc && !!nOut && (/departure/.test(sc.id || '') || sc.ctaf) && tSec < (cumRef.current[nOut - 1] ?? 0);
+    const onLane = !!sc && !!nOut && (/departure/.test(sc.id || '') || sc.ctaf) && tSec <= (cumRef.current[nOut - 1] ?? 0);
     studentSRef.current = onLane ? distAt(sc.geo_route, cumRef.current, tSec) : null;
   }
 

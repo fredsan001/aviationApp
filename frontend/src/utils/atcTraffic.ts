@@ -1,6 +1,6 @@
 // Ambient traffic simulation for the ATC Trainer: each aircraft lives a full, coherent life
 // (ramp → taxi → hold short queue → takeoff → away, or 10 mi → pattern → landing → exit → taxi in).
-import { distM, bearing, RoutePt } from './atcRoute';
+import { distM, bearing, RoutePt, distAt, timeAtDist } from './atcRoute';
 
 export type Stage = 'out' | 'hold' | 'dep' | 'arr' | 'in' | 'loop' | 'ovf' | 'done';
 export interface Agent {
@@ -13,8 +13,20 @@ export interface Agent {
 export interface TrafficEvent { agent: Agent; key: string; fac: string; giveWay?: boolean; hold?: boolean }
 
 const GAP_M = 70;            // queue spacing behind another aircraft on the taxiway
+const STUDENT_GAP_M = 70;   // the student queues this far behind an aircraft taxiing/holding ahead on the lane
 const APPROACH_BUFFER_M = 5000; // an aircraft this close to final blocks the runway for departures
 const HOLD_DEFAULT_MS = 9000; // time at the hold short when nobody hears the Tower exchange
+
+/**
+ * Latest route time the student may reach on the shared taxi-out lane: they queue behind the nearest aircraft
+ * ahead (taxiing out or holding short) instead of driving through it. Null when nobody is ahead.
+ */
+export function studentQueueCap(route: RoutePt[], cum: number[], t: number, agents: Agent[], gapM = STUDENT_GAP_M): number | null {
+  const sNow = distAt(route, cum, t);
+  let ahead = Infinity;
+  for (const a of agents) if ((a.stage === 'out' || a.stage === 'hold') && a.s > sNow) ahead = Math.min(ahead, a.s);
+  return ahead < Infinity ? timeAtDist(route, cum, ahead - gapM) : null;
+}
 
 export function cumDist(path: RoutePt[]) {
   const c = [0];

@@ -47,6 +47,18 @@ export function routeAt(route: RoutePt[], cum: number[], t: number) {
   };
 }
 
+/** Inverse of distAt: the time (s) at which the aircraft has travelled `m` metres along the route. */
+export function timeAtDist(route: RoutePt[], cum: number[], m: number) {
+  if (m <= 0) return 0;
+  let d = 0;
+  for (let i = 1; i < route.length; i++) {
+    const seg = distM(route[i - 1], route[i]);
+    if (m <= d + seg) return cum[i - 1] + (seg > 0 ? (m - d) / seg : 0) * (cum[i] - cum[i - 1]);
+    d += seg;
+  }
+  return cum[cum.length - 1];
+}
+
 /** Distance (m) travelled along the route at time t. */
 export function distAt(route: RoutePt[], cum: number[], t: number) {
   let d = 0;
