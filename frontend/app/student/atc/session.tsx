@@ -863,7 +863,7 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.border },
   iconBtn: { padding: 6 },
   topTitle: { color: C.text, fontSize: 14, fontWeight: '600', flex: 1, marginHorizontal: 8 },
-  finishBtn: { backgroundColor: C.red, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
+  finishBtn: { backgroundColor: C.green, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
   pauseBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#1A2230', paddingHorizontal: 10, minHeight: 36, borderRadius: 8, marginRight: 8, borderWidth: 1, borderColor: C.border },
   pauseBtnOn: { backgroundColor: C.instr, borderColor: C.instr },
   pauseText: { color: '#fff', fontWeight: '700', fontSize: 12 },
