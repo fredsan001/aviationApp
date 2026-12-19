@@ -18,7 +18,7 @@ const STATUS_ICON: Record<string, any> = { pending: 'ellipse-outline', active: '
 // Seconds between ambient transmissions by experience level
 const HINT_AFTER_MS = 12000;
 const BASE_SPEED = 3; // 1x on the speed button = 3x real time
-const SPEEDS = [1, 5, 10];
+const SPEEDS = [1, 2, 3];   // time acceleration; while anything is said on the radio the clock runs at 1x so map and voice stay in sync
 const NUDGE_AFTER_MS = 25000; // ATC calls again if the pilot does not answer
 const EXPECTS_REPLY = /(taxi|cleared|enter|contact|report|hold short|squawk|traffic|did you copy|say again|turn|follow|number|line up|runway)/i;
 const ADVISORY_MAX = 2;
@@ -80,6 +80,13 @@ export default function Session() {
   const busyRef = useRef(busy); busyRef.current = busy;
   const sendingRef = useRef(false); sendingRef.current = sending || transcribing;
   const recRef = useRef(false); recRef.current = recording;
+  const [commForced, setCommForced] = useState(false);
+  const commGrace = useRef(0);   // an aircraft call is being prepared / waiting for a free frequency: stay at 1x
+  // Radio traffic in progress (a clip playing, the student talking/waiting for a reply, an aircraft waiting for its call)
+  const commActive = () => {
+    const b = busyRef.current;
+    return !!(Date.now() < commGrace.current || (b && b.until > Date.now()) || sendingRef.current || recRef.current || pendingReply.current || agentsRef.current.some((a) => a.awaitCall));
+  };
   const freqRef = useRef(comActive); freqRef.current = comActive;
   const lastAct = useRef(Date.now());
   const cumRef = useRef<number[]>([0]);
@@ -125,7 +132,9 @@ export default function Session() {
     if (paused || !sc) return;
     const route = sc.geo_route || [];
     const id = setInterval(() => {
-      if (!doneRef.current) setElapsedSec((t) => t + timeScale);
+      const ts = commActive() ? 1 : timeScale;
+      setCommForced(ts !== timeScale);
+      if (!doneRef.current) setElapsedSec((t) => t + ts);
       setTSec((prev) => {
         const cum = cumRef.current;
         const objs = objRef.current;
@@ -144,7 +153,7 @@ export default function Session() {
         }
         setHeld(prev >= cap);
         if (prev >= cap) return prev;
-        const next = Math.min(cap, prev + timeScale * BASE_SPEED);
+        const next = Math.min(cap, prev + ts * BASE_SPEED);
         const g = routeAt(route, cum, next);
         setTrail((tr) => { const nt = [...tr, { lat: g.lat, lon: g.lon }]; return nt.length > 60 ? nt.slice(nt.length - 60) : nt; });
         return next;
@@ -248,6 +257,7 @@ export default function Session() {
     // (the simulation runs at 3x, so ~12 s later "midfield" would be heard while it is already on final)
     const stale = () => !ev.hold && ev.idx !== undefined && ev.at !== undefined && Date.now() - ev.at > (ev.idx === 0 ? 30000 : 12000);
     if (stale()) return;
+    commGrace.current = Math.max(commGrace.current, Date.now() + 5000);
     // Not tuned to that controller: the student simply cannot hear it (as in real life)
     if (!freq || !sameFreq(freqRef.current, freq)) { release(); return; }
     const b = busyRef.current;
@@ -325,7 +335,7 @@ export default function Session() {
       }
       // A student still parked at the ramp does not block the taxiway (only once moving)
       const sS = studentSRef.current !== null && studentSRef.current < 5 ? null : studentSRef.current;
-      const r = stepAgents(agentsRef.current, plan, BASE_SPEED * timeScale, now, sS);
+      const r = stepAgents(agentsRef.current, plan, BASE_SPEED * (commActive() ? 1 : timeScale), now, sS);
       agentsRef.current = r.agents;
       r.events.forEach((e) => onTrafficEvent(e));
       setTrafficAc(r.agents);
@@ -657,7 +667,7 @@ export default function Session() {
       {/* HUD */}
       <View style={styles.hud}>
         <TouchableOpacity style={styles.hudItem} onPress={() => setTimeScale((t) => SPEEDS[(SPEEDS.indexOf(t) + 1) % SPEEDS.length])}>
-          <Text style={styles.hudLabel}>T ·{timeScale}x</Text><Text testID="atc-hud-time" style={[styles.hudValue, paused && { color: C.instr }]}>{paused ? 'PAUSA' : mmss}</Text>
+          <Text style={styles.hudLabel}>T ·{commForced ? 1 : timeScale}x</Text><Text testID="atc-hud-time" style={[styles.hudValue, paused && { color: C.instr }]}>{paused ? 'PAUSA' : mmss}</Text>
         </TouchableOpacity>
         <Hud label="GS" value={`${spd}`} />
         <Hud label="ALT" value={`${g.alt}`} />
