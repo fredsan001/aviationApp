@@ -8,6 +8,8 @@ import base64
 import hashlib
 import logging
 import os
+import random
+import re
 import subprocess
 import tempfile
 import wave
@@ -183,7 +185,7 @@ def radioize_atis(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, 
     return np.tanh(out * 1.3) / np.tanh(1.3)
 
 
-HISS_DB = -40.0  # receiver hiss under every transmission
+HISS_DB = -38.5  # receiver hiss under every transmission
 # Long-term spectrum (dB per 1/3-octave band, 0 = loudest) of the reference radio recording, bands in Hz
 _EQ_BANDS = np.array([200, 300, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000], float)
 _EQ_TARGET = np.array([-10.8, -9.7, -5.9, 0.0, -0.6, -8.2, -9.8, -7.5, -5.1, -9.7, -10.1, -13.0, -28.1, -31.8])
@@ -227,12 +229,12 @@ def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, contr
         return voice
     d = 2.0 if dist_nm is None else max(0.0, min(12.0, dist_nm))
     v = voice / (np.max(np.abs(voice)) + 1e-9)
-    drive = 3.2 + (0 if controller else 0.1 * d)
+    drive = 4.0 + (0 if controller else 0.1 * d)
     v = np.tanh(v * drive) / np.tanh(drive)                    # transmitter saturation
     v = _eq_to_reference(v)
-    v = 0.85 * v + 0.15 * _crush(v, 7000)                      # light codec grit
+    v = 0.78 * v + 0.22 * _crush(v, 7000)                      # light codec grit
     t = np.arange(len(v)) / SR
-    v *= 1 + 0.08 * np.sin(2 * np.pi * rng.uniform(5, 9) * t + rng.uniform(0, 6))
+    v *= 1 + 0.10 * np.sin(2 * np.pi * rng.uniform(5, 9) * t + rng.uniform(0, 6))
     v *= 10 ** ((-10 if controller else -11.5 - 0.5 * d) / 20) / (np.sqrt(np.mean(v ** 2)) + 1e-12)
     if not controller and d > 4:                               # brief fades on weak signals
         for _ in range(int(rng.integers(1, 2 + int(d // 4)))):
@@ -240,7 +242,7 @@ def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, contr
             w = int(SR * rng.uniform(0.05, 0.12))
             v[c:c + w] *= np.linspace(1, 0.15, w // 2).tolist() + np.linspace(0.15, 1, w - w // 2).tolist()
     out = np.concatenate([np.zeros(int(SR * 0.10)), v, np.zeros(int(SR * 0.09))])
-    for i in rng.integers(0, max(1, len(out) - 40), int(len(out) * (0.5 + (0 if controller else 0.1 * d)) / 1000)):
+    for i in rng.integers(0, max(1, len(out) - 40), int(len(out) * (0.7 + (0 if controller else 0.1 * d)) / 1000)):
         out[i:i + int(rng.integers(3, 25))] += rng.uniform(-0.5, 0.5)          # crackle
     sq = _noise(int(SR * 0.06), rng, -10) * np.hanning(int(SR * 0.06))         # squelch 'chhk'
     out[:len(sq)] += sq
@@ -279,6 +281,31 @@ def bed(seconds: float, rng=None) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- TTS
+SPEED_JITTER = 0.15   # each transmission is spoken up to +-15% faster/slower
+PAUSE_PROB = 0.5      # chance of an extra pause after a comma
+FILLER_PROB = 0.35    # chance of an "uh" in a pilot call (controllers: half)
+
+
+def humanize(text: str, controller: bool, rng: Optional[random.Random] = None) -> str:
+    """Audio-only: extra pauses after some commas and an occasional 'uh'. The displayed text is untouched."""
+    rng = rng or random.Random()
+    parts = re.split(r"(?<=,)\s+", text.strip())
+    if len(parts) > 1:
+        out = []
+        for i, p in enumerate(parts):
+            out.append(p)
+            if i < len(parts) - 1 and p.endswith(",") and rng.random() < PAUSE_PROB:
+                out.append(f'<break time="{rng.choice([0.15, 0.25, 0.35]):.2f}s" />')
+        parts = out
+    if len(parts) > 2 and rng.random() < (FILLER_PROB * 0.5 if controller else FILLER_PROB):
+        parts.insert(rng.choice([1, 2]), rng.choice(["uh,", "ehh,", "uh,"]))
+    return " ".join(parts)
+
+
+def _jitter(sp: float, rng: random.Random) -> float:
+    return sp * (1 + rng.uniform(-SPEED_JITTER, SPEED_JITTER))
+
+
 def _tts(text: str, voice_id: str, speed: float) -> Optional[bytes]:
     key = eleven_key()
     if not key or not text.strip():
@@ -314,6 +341,9 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
     try:
         vid = VOICES["atis"] if role == "atis" else voice_for_facility(facility)
         sp = SPEED.get(role, 1.0)
+        if role != "atis":
+            rng_h = random.Random()
+            text, sp = humanize(text, True, rng_h), _jitter(sp, rng_h)
         raw = _tts(text, vid, sp)
         if not raw:
             return None, 0
@@ -338,6 +368,8 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
             key = "atc" if who == "atc" else voice
             vid = voice_for_facility(facility) if who == "atc" else VOICES.get(voice, VOICES["p1"])
             sp = SPEED.get(key, 1.0)
+            rng_h = random.Random()
+            text, sp = humanize(text, who == "atc", rng_h), _jitter(sp, rng_h)
             raw = _tts(text, vid, sp)
             if not raw:
                 return None
@@ -348,7 +380,7 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
         return _encode(np.concatenate(parts[:-1]))
     try:
         db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
-        mp3 = _cached(f"v7|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached(f"v8|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)
