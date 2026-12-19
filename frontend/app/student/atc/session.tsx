@@ -9,7 +9,6 @@ import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
 import { preparePlan, newAgent, stepAgents, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
-import { API_URL } from '../../../src/utils/api';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -68,7 +67,7 @@ export default function Session() {
   const [showPhrase, setShowPhrase] = useState(false);
   const [trafficAc, setTrafficAc] = useState<Agent[]>([]);
   const freqToken = useRef(0);
-  const staticPlayer = useRef<AudioPlayer | null>(null);
+  const pendingReply = useRef<null | (() => void)>(null);
   const [, setTick] = useState(0);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -175,6 +174,7 @@ export default function Session() {
 
   const stopClip = () => {
     clipTimers.current.forEach(clearTimeout); clipTimers.current = [];
+    pendingReply.current = null; // a cancelled "standby" reply must never lock the radio
     try { playerRef.current?.pause(); playerRef.current?.remove(); } catch {}
     playerRef.current = null;
   };
@@ -231,7 +231,7 @@ export default function Session() {
   const onTrafficEvent = useCallback(async (ev: TrafficEvent) => {
     const freq = sc?.frequencies?.[ev.fac];
     const b = busyRef.current;
-    if (!freq || !sameFreq(freqRef.current, freq) || sendingRef.current || recRef.current || (b && b.until > Date.now())) return;
+    if (!freq || pendingReply.current || !sameFreq(freqRef.current, freq) || sendingRef.current || recRef.current || (b && b.until > Date.now())) return;
     const token = freqToken.current;
     const c = planRef.current?.center;
     const dist = c ? Math.hypot((ev.agent.pos.lat - c.lat) * 60, (ev.agent.pos.lon - c.lon) * 60 * Math.cos((c.lat * Math.PI) / 180)) : 2;
@@ -252,10 +252,17 @@ export default function Session() {
 
   useEffect(() => {
     if (!sc || paused || level === 'none') return;
-    const maxN = { low: 2, medium: 3, high: 4 }[level as 'low'] || 2;
-    const gap: [number, number] = ({ low: [90, 120], medium: [50, 70], high: [25, 40] } as any)[level] || [90, 120];
+    const maxN = ({ low: 2, medium: 3, high: 6 } as any)[level] || 2;
+    const gap: [number, number] = ({ low: [90, 120], medium: [45, 60], high: [15, 25] } as any)[level] || [90, 120];
+    let lastFlavor = '';
+    const pick = (plan: any, kind: string) => {
+      const opts = Object.keys(plan.events).filter((k) => k.startsWith(kind + ':') && k !== lastFlavor);
+      const k = opts[Math.floor(Math.random() * opts.length)] || `${kind}:std`;
+      lastFlavor = k;
+      return k.split(':')[1];
+    };
     let nextSpawn = Date.now() + 15000;
-    let nextKind: 'dep' | 'arr' = 'arr';
+    let nextKind: 'dep' | 'arr' | 'ovf' = 'arr';
     const id = setInterval(() => {
       const plan = planRef.current;
       if (!plan) return;
@@ -265,15 +272,22 @@ export default function Session() {
       // First aircraft: one already taxiing ahead of the student
       if (!agentsRef.current.length && free.length && !(planRef.current as any).seeded) {
         (planRef.current as any).seeded = true;
-        agentsRef.current = [newAgent(plan, 'dep', free[0], plan.d.out[plan.d.out.length - 1] * 0.45, true)];
+        // Situations already in progress when the session starts
+        const seeds = [newAgent(plan, 'dep', free[0], plan.d.out[plan.d.out.length - 1] * 0.45, true, pick(plan, 'dep'))];
+        if (level !== 'low' && free[1]) seeds.push(newAgent(plan, 'arr', free[1], plan.d.arr[plan.d.arr.length - 1] * 0.3, true, pick(plan, 'arr')));
+        if (level === 'high' && free[2]) seeds.push(newAgent(plan, 'ovf', free[2], 0, false, pick(plan, 'ovf')));
+        agentsRef.current = seeds;
       } else if (now >= nextSpawn && agentsRef.current.length < maxN && free.length) {
         const ss = studentSRef.current;
-        const rampFree = rampIsFree(agentsRef.current, plan) && (ss === null || ss > 90);
+        // A student parked at the ramp doesn't stop departures: they leave from further along the ramp
+        const rampFree = rampIsFree(agentsRef.current, plan) && (ss === null || ss < 5 || ss > 90);
+        const depStart = ss !== null && ss < 5 ? 100 : 0;
         const arrFree = !agentsRef.current.some((a) => a.stage === 'arr' && a.s < 4000);
-        const kind = nextKind === 'dep' && rampFree ? 'dep' : arrFree ? 'arr' : rampFree ? 'dep' : null;
+        const ovfOk = level !== 'low' && !agentsRef.current.some((a) => a.kind === 'ovf');
+        const kind = nextKind === 'ovf' && ovfOk ? 'ovf' : nextKind === 'dep' && rampFree ? 'dep' : arrFree ? 'arr' : rampFree ? 'dep' : null;
         if (kind) {
-          agentsRef.current = [...agentsRef.current, newAgent(plan, kind, free[Math.floor(Math.random() * free.length)])];
-          nextKind = kind === 'dep' ? 'arr' : 'dep';
+          agentsRef.current = [...agentsRef.current, newAgent(plan, kind, free[Math.floor(Math.random() * free.length)], kind === 'dep' ? depStart : 0, false, pick(plan, kind))];
+          nextKind = kind === 'dep' ? 'arr' : kind === 'arr' ? (Math.random() < 0.3 ? 'ovf' : 'dep') : 'dep';
         }
         nextSpawn = now + rand(gap);
       }
@@ -294,21 +308,6 @@ export default function Session() {
     studentSRef.current = onLane ? distAt(sc.geo_route, cumRef.current, tSec) : null;
   }
 
-  // Continuous receiver background: soft static on stations, very light on ATIS, open hiss on empty frequencies
-  useEffect(() => {
-    if (isWeb || paused || !sc) return;
-    const kind = onWx ? 'atis' : stationFreq ? 'station' : 'empty';
-    let p: AudioPlayer | null = null;
-    try {
-      p = createAudioPlayer({ uri: `${API_URL}/api/atc/trainer/static/${kind}` });
-      p.loop = true;
-      p.volume = kind === 'empty' ? 0.5 : 0.6;
-      p.play();
-      staticPlayer.current = p;
-    } catch { /* ignore */ }
-    return () => { try { p?.pause(); p?.remove(); } catch {} };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onWx, stationFreq, paused, sc, comActive]);
 
   // ---------- inactivity suggestion (guided mode, pilot's turn)
   const activeObj = objectives.find((o) => o.status === 'active' || o.status === 'needs_correction');
@@ -370,7 +369,7 @@ export default function Session() {
     const id = setInterval(async () => {
       const w = awaitRef.current;
       const b = busyRef.current;
-      if (!w || doneRef.current || sendingRef.current || recRef.current || typingRef.current || (b && b.until > Date.now())) return;
+      if (!w || pendingReply.current || doneRef.current || sendingRef.current || recRef.current || typingRef.current || (b && b.until > Date.now())) return;
       const trafficSpoke = lastTrafficEnd.current > w.since && Date.now() > lastTrafficEnd.current;
       if (!(trafficSpoke || Date.now() - w.since > NUDGE_AFTER_MS)) return;
       const level = w.level + 1;
@@ -421,6 +420,17 @@ export default function Session() {
 
   const transmit = async (text: string, isText: boolean) => {
     if (!text.trim()) return;
+    if (pendingReply.current) {
+      // After "standby" the pilot waits for the controller to call back
+      if (frequencyBusy()) return;
+      setMessage(''); Keyboard.dismiss();
+      if (session?.mode === 'guided') {
+        setTranscript((t) => [...t, { role: 'pilot', text: text.trim() }, { role: 'instructor',
+          text: 'El ATC te dijo "standby": no se responde ni se repite la llamada. Espera en silencio a que el controlador vuelva a llamarte.' }]);
+      }
+      markBusy(Math.min(6000, 1200 + text.split(' ').length * 350), text.trim(), 'atc');
+      return;
+    }
     if (frequencyBusy()) return;
     setSending(true); setHint(false); setShowPhrase(false);
     lastAct.current = Date.now();
@@ -429,13 +439,21 @@ export default function Session() {
       const g = routeAt(sc.geo_route || [], cumRef.current, tSec);
       const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label });
       const s = await apiService.atcTrainerGetSession(sessionId!);
-      setTranscript(s.transcript || []);
+      const held = r.standby && r.atc ? r.atc : null;
+      setTranscript((s.transcript || []).filter((m: any) => !(held && m.role === 'atc' && m.text === held)));
       setObjectives(r.objectives || s.objectives || []);
       setExpectedFreq(s.active_frequency); setExpectedFacility(s.active_facility);
       if (!r.no_response && r.atc) {
         const tok = freqToken.current;
         const speakReply = () => {
-          if (tok !== freqToken.current) return;
+          if (tok !== freqToken.current) { pendingReply.current = null; return; }
+          const bb = busyRef.current;
+          // Never key over the student or anyone else: try again shortly
+          if (sendingRef.current || recRef.current || (bb && bb.until > Date.now())) {
+            clipTimers.current.push(setTimeout(speakReply, 2500)); return;
+          }
+          pendingReply.current = null;
+          if (r.standby) setTranscript((t) => [...t, { role: 'atc', text: r.atc, facility: r.facility }]);
           playClip(r.audio_base64);
           markBusy(r.duration_ms || 3000, r.atc, 'atc');
           if (!r.wrong_station) expectReply(r.atc);
@@ -444,6 +462,7 @@ export default function Session() {
           // Busy controller: "standby" now, the actual reply a few seconds later
           playClip(r.standby.audio_base64);
           markBusy(r.standby.duration_ms || 1800, r.standby.text, 'atc');
+          pendingReply.current = speakReply;
           clipTimers.current.push(setTimeout(speakReply, (r.standby.duration_ms || 1800) + r.standby.delay_ms));
         } else speakReply();
       }

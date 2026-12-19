@@ -191,3 +191,10 @@ Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU
 - `swapFreq` corta sincrónicamente ATIS/clip/timers/busy y sube `freqToken`; toda reproducción asíncrona (respuesta tras standby, avisos, insistencias, tráfico) verifica el token.
 - Tráfico: motor cliente `src/utils/atcTraffic.ts` (out→hold (fila, pista libre)→dep→fuera / arr→pista→salida→in con "give way" en el tramo compartido). Plan: `GET /sessions/{id}/traffic-plan` (`atc_data.traffic_plan`, rutas `_PLAN_PATHS`). Audio por fase: `POST /sessions/{id}/radio-clip` (solo si la frecuencia de esa fase está sintonizada).
 - Sonido: `radioize` con banda 320–2400, nivel/ruido/cortes por distancia, controlador más fuerte, squelch "chhk", heterodino ocasional (high), estática continua `GET /static/{station|atis|empty}` en bucle (nativo).
+
+## Iteración 24 (silencio entre transmisiones, fix standby, biblioteca de situaciones)
+- Sin estática continua (efecto eliminado); entre líneas de tráfico silencio; ATIS con 2 s de silencio entre repeticiones (cache v5).
+- Standby: `pendingReply` — la respuesta nunca se emite si el alumno/tráfico está transmitiendo (reintenta 2.5 s); si el alumno habla tras "standby" no se envía al ATC y en guiado el instructor explica; tráfico y "did you copy?" se suspenden mientras hay respuesta pendiente.
+- Biblioteca (`atc_data._TOWERED/_CTAF`, `traffic_lines` con variantes): dep std/intersect/rberr/prog(give way)/cross(KVNY)/luaw(KVNY), arr full/saya/touchgo/goaround (ruta `loop`), ovf transit; CTAF dep std/wait, arr full/follow(45°)/touchgo, ovf. Plan: `events["kind:flavor"]`.
+- Nivel: low 2 / medium 3 / high 6 aeronaves; semillas en curso al inicio; sin repetir sabor seguido.
+- Fix iter22: `stopClip()` limpia `pendingReply` (cambio de frecuencia/pausa ya no bloquean la radio); la respuesta tras "standby" no aparece en Logs hasta que se emite; con el alumno estacionado en la rampa siguen apareciendo salidas (empiezan 100 m más adelante).

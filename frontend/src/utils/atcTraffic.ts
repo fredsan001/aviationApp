@@ -2,9 +2,9 @@
 // (ramp → taxi → hold short queue → takeoff → away, or 10 mi → pattern → landing → exit → taxi in).
 import { distM, bearing, RoutePt } from './atcRoute';
 
-export type Stage = 'out' | 'hold' | 'dep' | 'arr' | 'in' | 'done';
+export type Stage = 'out' | 'hold' | 'dep' | 'arr' | 'in' | 'loop' | 'ovf' | 'done';
 export interface Agent {
-  id: string; cs: string; type: string; voice: string; kind: 'dep' | 'arr';
+  id: string; cs: string; type: string; voice: string; kind: 'dep' | 'arr' | 'ovf'; flavor: string; laps: number;
   stage: Stage; s: number; fired: string[]; holdUntil: number;
   giveWay?: boolean; hotFrom: number; hotUntil: number; blinkUntil?: number;
   pos: { lat: number; lon: number; hdg: number; alt: number };
@@ -22,11 +22,11 @@ export function cumDist(path: RoutePt[]) {
 
 export function preparePlan(plan: any) {
   const d: any = {};
-  for (const k of ['out', 'dep', 'arr', 'in']) d[k] = cumDist(plan[k]);
+  for (const k of ['out', 'dep', 'arr', 'in', 'loop', 'ovf']) d[k] = cumDist(plan[k]);
   return { ...plan, d };
 }
 
-function pathOf(stage: Stage): 'out' | 'dep' | 'arr' | 'in' {
+function pathOf(stage: Stage): string {
   return stage === 'hold' ? 'out' : (stage as any);
 }
 
@@ -52,11 +52,11 @@ export function rampFree(agents: Agent[], plan: any) {
   return !agents.some((a) => (a.stage === 'out' && a.s < 90) || (a.stage === 'in' && a.s > waitS - 1));
 }
 
-export function newAgent(plan: any, kind: 'dep' | 'arr', ac: any, s = 0, silentStart = false): Agent {
-  const stage: Stage = kind === 'dep' ? 'out' : 'arr';
+export function newAgent(plan: any, kind: 'dep' | 'arr' | 'ovf', ac: any, s = 0, silentStart = false, flavor = 'std'): Agent {
+  const stage: Stage = kind === 'dep' ? 'out' : kind;
   const p = posAt(plan[stage], plan.d[stage], s);
   return {
-    id: `${ac.cs}-${Date.now()}`, cs: ac.cs, type: ac.type, voice: ac.voice, kind, stage, s,
+    id: `${ac.cs}-${Date.now()}`, cs: ac.cs, type: ac.type, voice: ac.voice, kind, flavor, laps: 0, stage, s,
     fired: silentStart ? [`${stage}:0`] : [], holdUntil: 0, hotFrom: 0, hotUntil: 0,
     pos: { lat: p.lat, lon: p.lon, hdg: p.hdg, alt: p.alt },
   };
@@ -73,11 +73,11 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
   const laneBusy = agents.some((a) => a.stage === 'out' && a.s < conflictS + GAP_M) || (studentS !== null && studentS < conflictS + GAP_M);
   // An arriving aircraft past its wait point is using the shared ramp segment: departures stay at the ramp
   const inboundOnShared = agents.some((a) => a.stage === 'in' && a.s > waitS - 1);
-  const evList = (kind: 'dep' | 'arr') => (kind === 'dep' ? plan.dep_events : plan.arr_events);
+  const evList = (a: Agent) => plan.events[`${a.kind}:${a.flavor}`] || [];
   const fire = (a: Agent, stage: Stage, idx: number | undefined) => {
     const tag = `${stage}:${idx ?? 'h'}`;
     if (a.fired.includes(tag)) return;
-    const ev = evList(a.kind).find((e: any) => e.stage === stage && (stage === 'hold' || e.idx === idx));
+    const ev = evList(a).find((e: any) => e.stage === stage && (stage === 'hold' || e.idx === idx));
     a.fired = [...a.fired, tag];
     if (ev) events.push({ agent: a, key: ev.key, fac: ev.fac, giveWay: a.giveWay });
   };
@@ -106,15 +106,19 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
       if (a.s >= cd[cd.length - 1]) a.stage = 'done';
     } else {
       a.s = Math.min(cd[cd.length - 1], a.s + step);
-      if (a.s >= cd[cd.length - 1]) {
-        if (a.stage === 'dep') a.stage = 'done';
+      if (a.stage === 'arr' && a.laps < 1 && (a.flavor === 'touchgo' || a.flavor === 'goaround') && a.s >= plan.d.arr[plan.td]) {
+        a.stage = 'loop'; a.s = 0; a.laps += 1;                 // touch-and-go / go-around: back to the downwind
+      } else if (a.stage === 'loop' && a.s >= cd[cd.length - 1]) {
+        a.stage = 'arr'; a.s = plan.d.arr[plan.down];
+      } else if (a.s >= cd[cd.length - 1]) {
+        if (a.stage === 'dep' || a.stage === 'ovf') a.stage = 'done';
         else { a.stage = 'in'; a.s = 0; a.giveWay = laneBusy; }
       }
     }
     // Phase transmissions when an aircraft reaches a waypoint
-    if (a.stage === 'out' || a.stage === 'arr' || a.stage === 'in') {
+    if (a.stage !== 'hold' && a.stage !== 'done') {
       const c2 = plan.d[a.stage];
-      for (const e of evList(a.kind)) if (e.stage === a.stage && c2[e.idx] <= a.s + 0.5) fire(a, a.stage, e.idx);
+      for (const e of evList(a)) if (e.stage === a.stage && c2[e.idx] <= a.s + 0.5) fire(a, a.stage, e.idx);
     }
     const pp = pathOf(a.stage === 'done' ? 'dep' : a.stage);
     const p = posAt(plan[pp], plan.d[pp], a.s);

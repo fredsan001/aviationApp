@@ -226,6 +226,8 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
         data = _decode(raw, sp / min(sp, TTS_MAX_SPEED))
         if radio:
             data = radioize(data, controller=role != "atis")
+        if role == "atis":
+            data = np.concatenate([data, np.zeros(int(SR * 2.0))])  # silence between ATIS repetitions
         return base64.b64encode(_encode(data)).decode(), int(len(data) / SR * 1000)
     except Exception as e:
         logger.error(f"ATC speak failed: {e}")
@@ -246,13 +248,13 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
             if not raw:
                 return None
             parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED)), rng, None if who == "atc" else dist_nm, who == "atc"))
-            parts.append(bed(0.35, rng))
+            parts.append(np.zeros(int(SR * 0.3)))  # silence between transmissions
         if cross and len(parts) > 2:
             parts.insert(1, heterodyne(rng))
         return _encode(np.concatenate(parts[:-1]))
     try:
         db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
-        mp3 = _cached(f"v4|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached(f"v5|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)

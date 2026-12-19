@@ -883,7 +883,8 @@ async def radio_clip(session_id: str, req: ClipReq):
         lines = traffic_lines(ap, req.key, ac, req.give_way, _freq_words(ap["frequencies"].get("Ground", "")))
     except KeyError:
         raise HTTPException(status_code=400, detail="Unknown phase")
-    fac_key = "CTAF" if req.key.startswith("ctaf") else ("Ground" if req.key in ("dep_gnd", "arr_gnd") else "Tower")
+    fac_key = "CTAF" if req.key.startswith("ctaf") else (
+        "Ground" if req.key.startswith(("dep_gnd", "gnd_")) or req.key in ("arr_gnd", "dep_monitor") else "Tower")
     facility = _station_name(ap, fac_key)
     audio, ms = (None, 0)
     if voice_enabled() and doc.get("traffic_level") != "none":

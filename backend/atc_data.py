@@ -506,50 +506,168 @@ _PLAN_PATHS = {
 }
 
 
+def _loop_path(icao):
+    """Touch-and-go / go-around: from the runway back to the start of the downwind."""
+    p = _PLAN_PATHS[icao]
+    arr = p["arr"]
+    t, d = arr[p["final"] + 2], arr[p["down"]]
+    thr, fin = arr[p["final"] + 1], arr[p["final"]]
+    up = {**t, "lat": t["lat"] + (t["lat"] - thr["lat"]) * 3, "lon": t["lon"] + (t["lon"] - thr["lon"]) * 3,
+          "alt_ft": t["alt_ft"] + 700, "spd_kt": 80, "label": "Ascenso"}
+    xw = {**up, "lat": up["lat"] + (d["lat"] - fin["lat"]), "lon": up["lon"] + (d["lon"] - fin["lon"]), "alt_ft": d["alt_ft"], "label": "Viento cruzado"}
+    return [{**t, "spd_kt": 60}, up, xw, d]
+
+
+for _k, _v in _PLAN_PATHS.items():
+    _v.setdefault("down", 2)
+    _v["ovf"] = TRAFFIC_PATHS[_k]["overfly"]
+    _v["loop"] = _loop_path(_k)
+
+H = "hold"
+_TOWERED = {
+    "dep:std": [("out", 0, "dep_gnd", "Ground"), ("out", 3, "dep_monitor", "Ground"), ("hold", H, "dep_twr", "Tower"), ("dep", 3, "dep_fca", "Tower")],
+    "dep:intersect": [("out", 0, "dep_gnd_int", "Ground"), ("hold", H, "dep_twr_int", "Tower")],
+    "dep:rberr": [("out", 0, "dep_gnd_err", "Ground"), ("hold", H, "dep_twr", "Tower")],
+    "dep:prog": [("out", 0, "gnd_prog", "Ground"), ("out", 2, "gnd_prog2", "Ground"), ("hold", H, "dep_twr", "Tower")],
+    "dep:cross": [("out", 0, "dep_gnd_cross", "Ground"), ("out", 4, "gnd_cross", "Ground"), ("hold", H, "dep_twr", "Tower")],
+    "dep:luaw": [("out", 0, "dep_gnd", "Ground"), ("hold", H, "dep_luaw", "Tower")],
+    "arr:full": [("arr", 0, "arr_twr", "Tower"), ("arr", "mid", "arr_mid", "Tower"), ("arr", "exit", "arr_exit", "Tower"), ("in", 0, "arr_gnd", "Ground")],
+    "arr:saya": [("arr", 0, "arr_saya", "Tower"), ("arr", "mid", "arr_mid", "Tower"), ("arr", "exit", "arr_exit", "Tower"), ("in", 0, "arr_gnd", "Ground")],
+    "arr:touchgo": [("arr", 0, "arr_tg", "Tower"), ("arr", "mid", "arr_option", "Tower"), ("loop", 2, "arr_follow", "Tower"),
+                    ("arr", "exit", "arr_exit", "Tower"), ("in", 0, "arr_gnd", "Ground")],
+    "arr:goaround": [("arr", 0, "arr_twr", "Tower"), ("arr", "mid", "arr_mid", "Tower"), ("arr", "final", "arr_ga", "Tower"),
+                     ("loop", 2, "arr_ga2", "Tower"), ("arr", "exit", "arr_exit", "Tower"), ("in", 0, "arr_gnd", "Ground")],
+    "ovf:transit": [("ovf", 0, "ovf_req", "Tower"), ("ovf", 1, "ovf_fca", "Tower")],
+}
+_CTAF = {
+    "dep:std": [("out", 0, "ctaf_taxi", "CTAF"), ("hold", H, "ctaf_dep", "CTAF")],
+    "dep:wait": [("out", 0, "ctaf_taxi", "CTAF"), ("hold", H, "ctaf_wait", "CTAF")],
+    "arr:full": [("arr", 0, "ctaf_in", "CTAF"), ("arr", "down", "ctaf_down", "CTAF"), ("arr", "base", "ctaf_base", "CTAF"),
+                 ("arr", "final", "ctaf_final", "CTAF"), ("in", 0, "ctaf_clear", "CTAF")],
+    "arr:follow": [("arr", 0, "ctaf_in45", "CTAF"), ("arr", "down", "ctaf_follow", "CTAF"), ("arr", "final", "ctaf_final", "CTAF"), ("in", 0, "ctaf_clear", "CTAF")],
+    "arr:touchgo": [("arr", 0, "ctaf_in", "CTAF"), ("arr", "final", "ctaf_tg", "CTAF"), ("loop", 2, "ctaf_down", "CTAF"),
+                    ("arr", "final", "ctaf_final", "CTAF"), ("in", 0, "ctaf_clear", "CTAF")],
+    "ovf:transit": [("ovf", 0, "ctaf_ovf", "CTAF")],
+}
+
+
 def traffic_plan(ap: dict) -> dict:
     p = _PLAN_PATHS[ap["icao"]]
-    if ap["towered"]:
-        dep_ev = [{"stage": "out", "idx": 0, "key": "dep_gnd", "fac": "Ground"}, {"stage": "hold", "key": "dep_twr", "fac": "Tower"}]
-        arr_ev = [{"stage": "arr", "idx": 0, "key": "arr_twr", "fac": "Tower"}, {"stage": "arr", "idx": p["mid"], "key": "arr_mid", "fac": "Tower"},
-                  {"stage": "arr", "idx": p["exit"] - 1, "key": "arr_exit", "fac": "Tower"}, {"stage": "in", "idx": 0, "key": "arr_gnd", "fac": "Ground"}]
-    else:
-        dep_ev = [{"stage": "out", "idx": 0, "key": "ctaf_taxi", "fac": "CTAF"}, {"stage": "hold", "key": "ctaf_dep", "fac": "CTAF"}]
-        arr_ev = [{"stage": "arr", "idx": 0, "key": "ctaf_in", "fac": "CTAF"}, {"stage": "arr", "idx": p["down"], "key": "ctaf_down", "fac": "CTAF"},
-                  {"stage": "arr", "idx": p["base"], "key": "ctaf_base", "fac": "CTAF"}, {"stage": "arr", "idx": p["final"], "key": "ctaf_final", "fac": "CTAF"},
-                  {"stage": "in", "idx": 0, "key": "ctaf_clear", "fac": "CTAF"}]
-    return {**{k: p[k] for k in ("out", "dep", "arr", "in", "final", "wait", "conflict")},
-            "fleet": FLEET, "dep_events": dep_ev, "arr_events": arr_ev, "center": ap["center"]}
+    lib = _TOWERED if ap["towered"] else _CTAF
+    if ap["icao"] != "KVNY":
+        lib = {k: v for k, v in lib.items() if k not in ("dep:cross", "dep:luaw")}
+    idx = {"mid": p.get("mid", 3), "exit": p["exit"] - 1, "final": p["final"], "down": p["down"], "base": p.get("base", p["final"] - 1)}
+    events = {k: [{"stage": st, "idx": None if i == H else (idx[i] if isinstance(i, str) else i), "key": key, "fac": fac}
+                  for st, i, key, fac in v] for k, v in lib.items()}
+    return {**{k: p[k] for k in ("out", "dep", "arr", "in", "loop", "ovf", "final", "wait", "conflict")},
+            "td": p["final"] + 2, "down": p["down"], "fleet": FLEET, "events": events, "center": ap["center"]}
+
+
+import random as _rnd  # noqa: E402
 
 
 def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str) -> list:
     A, R, L = ap["atc_name"], rwy_words(ap["runway"]), ap["atis_letter"]
     T, C = ac["type"], ac["words"]
+    S = " ".join(C.split()[-2:])                      # abbreviated callsign after first contact
     t = f"{A} traffic"
+    w = _rnd.choice(["two seven zero at eight", "two six zero at seven", "calm", "two niner zero at six"]) if ap["icao"] != "KVNY" \
+        else _rnd.choice(["one six zero at seven", "one five zero at six", "one seven zero at five", "calm"])
+    x = "Delta" if ap["icao"] == "KVNY" else "Alpha"
+    P, G = "pilot", "atc"
     m = {
-        "dep_gnd": [("pilot", f"{A} Ground, {T} {C}, at the ramp with information {L}, request taxi for VFR departure."),
-                    ("atc", f"{T} {C}, {A} Ground, runway {R}, taxi via Alpha, hold short runway {R}."),
-                    ("pilot", f"Runway {R}, taxi via Alpha, hold short, {C}.")],
-        "dep_twr": [("pilot", f"{A} Tower, {T} {C}, holding short runway {R}, ready for departure."),
-                    ("atc", f"{T} {C}, {A} Tower, runway {R}, cleared for takeoff."),
-                    ("pilot", f"Cleared for takeoff runway {R}, {C}.")],
-        "arr_twr": [("pilot", f"{A} Tower, {T} {C}, ten miles out, two thousand five hundred, inbound for landing with information {L}."),
-                    ("atc", f"{T} {C}, {A} Tower, enter left downwind runway {R}, report midfield."),
-                    ("pilot", f"Left downwind runway {R}, report midfield, {C}.")],
-        "arr_mid": [("pilot", f"{A} Tower, {T} {C}, midfield left downwind."),
-                    ("atc", f"{T} {C}, runway {R}, cleared to land."),
-                    ("pilot", f"Cleared to land runway {R}, {C}.")],
-        "arr_exit": [("atc", f"{T} {C}, turn off when able, contact Ground {gnd_words}."),
-                     ("pilot", f"Ground {gnd_words}, {C}.")],
-        "arr_gnd": [("pilot", f"{A} Ground, {T} {C}, clear of runway {R}, taxi to parking."),
-                    ("atc", f"{T} {C}, give way to the departing traffic on Alpha, then taxi to parking." if give_way
-                     else f"{T} {C}, taxi to parking via Alpha."),
-                    ("pilot", "Give way, then to parking, " + C + "." if give_way else f"Taxi to parking, {C}.")],
-        "ctaf_taxi": [("pilot", f"{t}, {T} {C}, taxiing from the ramp to runway {R}, {A}.")],
-        "ctaf_dep": [("pilot", f"{t}, {T} {C}, departing runway {R}, departing the area, {A}.")],
-        "ctaf_in": [("pilot", f"{t}, {T} {C}, ten miles south, inbound for landing, will enter left downwind runway {R}, {A}.")],
-        "ctaf_down": [("pilot", f"{t}, {T} {C}, left downwind runway {R}, full stop, {A}.")],
-        "ctaf_base": [("pilot", f"{t}, {T} {C}, left base runway {R}, {A}.")],
-        "ctaf_final": [("pilot", f"{t}, {T} {C}, final runway {R}, full stop, {A}.")],
-        "ctaf_clear": [("pilot", f"{t}, {T} {C}, clear of runway {R}, taxiing to the ramp, {A}.")],
+        "dep_gnd": [[(P, f"{A} Ground, {T} {C}, at the ramp with information {L}, request taxi for VFR departure."),
+                     (G, f"{T} {S}, {A} Ground, runway {R}, taxi via Alpha, hold short runway {R}."),
+                     (P, f"Runway {R}, taxi via Alpha, hold short, {S}.")],
+                    [(P, f"Ground, {T} {C}, VFR to the north with {L}, ready to taxi."),
+                     (G, f"{T} {S}, runway {R}, taxi via Alpha."),
+                     (P, f"Alpha to {R}, {S}.")]],
+        "dep_gnd_err": [[(P, f"{A} Ground, {T} {C}, at the ramp with {L}, request taxi."),
+                         (G, f"{T} {S}, runway {R}, taxi via Alpha, hold short of Alpha three."),
+                         (P, f"Runway {R} via Alpha, cross Alpha three, {S}."),
+                         (G, f"{T} {S}, negative, hold short of Alpha three."),
+                         (P, f"Hold short of Alpha three, {S}.")]],
+        "dep_gnd_int": [[(P, f"{A} Ground, {T} {C}, at the ramp with {L}, request departure from Alpha three."),
+                         (G, f"{T} {S}, runway {R} at Alpha three, taxi via Alpha."),
+                         (P, f"Runway {R} at Alpha three via Alpha, {S}.")]],
+        "dep_gnd_cross": [[(P, f"{A} Ground, {T} {C}, at the ramp with {L}, request taxi."),
+                           (G, f"{T} {S}, runway one six left, taxi via Alpha, hold short of runway one six right at Charlie."),
+                           (P, f"Hold short one six right at Charlie, {S}.")]],
+        "gnd_cross": [[(G, f"{T} {S}, cross runway one six right at Charlie, hold short runway one six left."),
+                       (P, f"Cross one six right, hold short one six left, {S}.")]],
+        "gnd_prog": [[(P, f"{A} Ground, {T} {C}, new to the airport, at the self serve, request progressive taxi to runway {R}."),
+                      (G, f"{T} {S}, runway {R}, turn right out of parking, then left on Alpha."),
+                      (P, f"Right out of parking, left on Alpha, {S}.")],
+                     [(P, f"Ground, {T} {C}, request taxi to the self serve fuel, then departure."),
+                      (G, f"{T} {S}, taxi to the fuel via Alpha, advise when ready."),
+                      (P, f"Fuel via Alpha, {S}.")]],
+        "gnd_prog2": [[(G, f"{T} {S}, hold position, give way to the Cherokee exiting at {x}."),
+                       (P, f"Holding position, {S}."),
+                       (G, f"{T} {S}, continue taxi via Alpha."),
+                       (P, f"Continue via Alpha, {S}.")]],
+        "dep_monitor": [[(G, f"{T} {S}, monitor Tower one one niner point three." if ap["icao"] == "KVNY" else f"{T} {S}, monitor Tower."),
+                         (P, f"Monitor Tower, {S}.")]],
+        "dep_twr": [[(P, f"{A} Tower, {T} {C}, holding short runway {R}, ready for departure."),
+                     (G, f"{T} {S}, {A} Tower, wind {w}, runway {R}, cleared for takeoff."),
+                     (P, f"Cleared for takeoff runway {R}, {S}.")],
+                    [(P, f"Tower, {T} {C}, ready at {R}, VFR northbound."),
+                     (G, f"{T} {S}, runway {R}, cleared for takeoff, right turn approved."),
+                     (P, f"Cleared for takeoff {R}, right turn, {S}.")]],
+        "dep_twr_int": [[(P, f"{A} Tower, {T} {C}, at Alpha three, ready for departure."),
+                         (G, f"{T} {S}, runway {R} at Alpha three, cleared for takeoff."),
+                         (P, f"Runway {R} at Alpha three, cleared for takeoff, {S}.")]],
+        "dep_luaw": [[(P, f"{A} Tower, {T} {C}, holding short one six left, ready."),
+                      (G, f"{T} {S}, runway one six left, line up and wait, traffic landing one six right."),
+                      (P, f"Line up and wait one six left, {S}."),
+                      (G, f"{T} {S}, wind {w}, runway one six left, cleared for takeoff."),
+                      (P, f"Cleared for takeoff, {S}.")]],
+        "dep_fca": [[(P, f"{A} Tower, {T} {S}, request frequency change."), (G, f"{T} {S}, frequency change approved."), (P, f"Good day, {S}.")]],
+        "arr_twr": [[(P, f"{A} Tower, {T} {C}, ten miles out, two thousand five hundred, inbound for landing with information {L}."),
+                     (G, f"{T} {S}, {A} Tower, enter left downwind runway {R}, report midfield."),
+                     (P, f"Left downwind {R}, report midfield, {S}.")],
+                    [(P, f"Tower, {T} {C}, one zero miles, inbound full stop with {L}."),
+                     (G, f"{T} {S}, make left traffic runway {R}, report midfield downwind."),
+                     (P, f"Left traffic {R}, {S}.")]],
+        "arr_saya": [[(P, f"{A} Tower, {T} {C}, ten miles out, inbound with {L}."),
+                      (G, "Station calling, you were blocked, say again."),
+                      (P, f"{A} Tower, {T} {C}, ten miles out, two thousand five hundred, inbound for landing with {L}."),
+                      (G, f"{T} {S}, enter left downwind runway {R}, report midfield."),
+                      (P, f"Left downwind {R}, {S}.")]],
+        "arr_tg": [[(P, f"{A} Tower, {T} {C}, ten miles out, request closed traffic for touch and go's."),
+                    (G, f"{T} {S}, enter left downwind runway {R}, report midfield."),
+                    (P, f"Left downwind {R}, {S}.")]],
+        "arr_option": [[(P, f"{T} {S}, midfield left downwind."), (G, f"{T} {S}, runway {R}, cleared for the option."), (P, f"Cleared for the option {R}, {S}.")]],
+        "arr_follow": [[(G, f"{T} {S}, extend downwind, number two, follow the Skyhawk on base."), (P, f"Extend downwind, number two, traffic in sight, {S}.")]],
+        "arr_mid": [[(P, f"{A} Tower, {T} {S}, midfield left downwind."), (G, f"{T} {S}, runway {R}, cleared to land."), (P, f"Cleared to land {R}, {S}.")],
+                    [(P, f"{T} {S}, midfield."), (G, f"{T} {S}, number two following a Cessna on base, runway {R}, cleared to land."),
+                     (P, f"Number two, cleared to land, {S}.")]],
+        "arr_ga": [[(G, f"{T} {S}, go around, traffic on the runway."), (P, f"Going around, {S}."),
+                    (G, f"{T} {S}, make left traffic, reenter downwind runway {R}.")]],
+        "arr_ga2": [[(P, f"{T} {S}, left downwind again."), (G, f"{T} {S}, runway {R}, cleared to land."), (P, f"Cleared to land, {S}.")]],
+        "arr_exit": [[(G, f"{T} {S}, turn left at {x}, contact Ground {gnd_words}."), (P, f"Left at {x}, Ground {gnd_words}, {S}.")],
+                     [(G, f"{T} {S}, turn off when able, contact Ground {gnd_words}."), (P, f"Ground {gnd_words}, {S}.")]],
+        "arr_gnd": [[(P, f"{A} Ground, {T} {C}, clear of runway {R} at {x}, taxi to parking."),
+                     (G, f"{T} {S}, hold position, give way to the departing traffic on Alpha, then taxi to parking." if give_way
+                      else f"{T} {S}, taxi to parking via Alpha."),
+                     (P, f"Holding position, then parking, {S}." if give_way else f"Parking via Alpha, {S}.")]],
+        "ovf_req": [[(P, f"{A} Tower, {T} {C}, five miles east, three thousand five hundred, request transition to the west."),
+                     (G, f"{T} {S}, transition approved, remain at or above three thousand five hundred, report clear of the class delta."),
+                     (P, f"Transition approved, at or above three thousand five hundred, {S}.")],
+                    [(P, f"{A} Tower, {T} {C}, request transition westbound."),
+                     (G, f"{T} {S}, remain outside the class delta, I'll call you back."),
+                     (P, f"Remaining outside, {S}.")]],
+        "ovf_fca": [[(P, f"{T} {S}, clear of the class delta to the west."), (G, f"{T} {S}, frequency change approved."), (P, f"Good day, {S}.")]],
+        "ctaf_taxi": [[(P, f"{t}, {T} {C}, taxiing from the ramp to runway {R}, {A}.")]],
+        "ctaf_dep": [[(P, f"{t}, {T} {C}, departing runway {R}, departing the area to the west, {A}.")]],
+        "ctaf_wait": [[(P, f"{t}, {T} {C}, holding short runway {R}, will wait for the traffic on long final, {A}.")]],
+        "ctaf_in": [[(P, f"{t}, {T} {C}, ten miles south, inbound for landing, will enter left downwind runway {R}, {A}.")]],
+        "ctaf_in45": [[(P, f"{t}, {T} {C}, eight miles northeast, will enter on the forty five for left downwind runway {R}, {A}.")]],
+        "ctaf_down": [[(P, f"{t}, {T} {S}, left downwind runway {R}, {A}.")]],
+        "ctaf_follow": [[(P, f"{t}, {T} {S}, left downwind runway {R}, I have the Skyhawk on base in sight, I'll follow him, {A}.")]],
+        "ctaf_base": [[(P, f"{t}, {T} {S}, left base runway {R}, {A}.")]],
+        "ctaf_final": [[(P, f"{t}, {T} {S}, final runway {R}, full stop, {A}.")]],
+        "ctaf_tg": [[(P, f"{t}, {T} {S}, final runway {R}, touch and go, {A}.")]],
+        "ctaf_clear": [[(P, f"{t}, {T} {S}, clear of runway {R}, taxiing to the ramp, {A}.")]],
+        "ctaf_ovf": [[(P, f"{t}, {T} {C}, five miles east at three thousand, overflying the field westbound, {A}.")]],
     }
-    return m[key]
+    return _rnd.choice(m[key])
