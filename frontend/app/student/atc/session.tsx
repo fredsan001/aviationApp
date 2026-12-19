@@ -298,15 +298,45 @@ export default function Session() {
   useEffect(() => {
     if (isWeb || paused || !sc) return;
     const kind = onWx ? 'atis' : stationFreq ? 'station' : 'empty';
+    let cancelled = false;
+    let retries = 0;
     let p: AudioPlayer | null = null;
-    try {
-      p = createAudioPlayer({ uri: `${API_URL}/api/atc/trainer/static/${kind}` });
-      p.loop = true;
-      p.volume = kind === 'empty' ? 0.5 : 0.6;
-      p.play();
-      staticPlayer.current = p;
-    } catch { /* ignore */ }
-    return () => { try { p?.pause(); p?.remove(); } catch {} };
+    let sub: { remove: () => void } | null = null;
+    const retry = () => {
+      if (cancelled || retries >= 3) return;
+      retries += 1;
+      setTimeout(start, 1500 * retries);
+    };
+    const start = () => {
+      if (cancelled) return;
+      try {
+        try { sub?.remove(); p?.remove(); } catch {}
+        p = createAudioPlayer({ uri: `${API_URL}/api/atc/trainer/static/${kind}` });
+        p.loop = true;
+        p.volume = kind === 'empty' ? 0.5 : 0.6;
+        // Restart the loop if the source fails to load, or if something (a voice clip, the mic
+        // switching audio mode) paused it. Previously a silent failure left the radio with no hiss.
+        sub = (p as any).addListener('playbackStatusUpdate', (s: any) => {
+          if (cancelled) return;
+          if (s?.error) { console.warn('[atc static] playback error:', s.error); retry(); return; }
+          if (s?.isLoaded && !s?.playing && !s?.isBuffering) { try { p?.play(); } catch {} }
+        });
+        p.play();
+        staticPlayer.current = p;
+      } catch (e) {
+        console.warn('[atc static] could not start:', e);
+        retry();
+      }
+    };
+    start();
+    const watchdog = setInterval(() => {
+      try { if (p && (p as any).isLoaded && !(p as any).playing) p.play(); } catch {}
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(watchdog);
+      try { sub?.remove(); p?.pause(); p?.remove(); } catch {}
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onWx, stationFreq, paused, sc, comActive]);
 
