@@ -1,8 +1,8 @@
 """ATC Trainer radio audio: ElevenLabs TTS + VHF radio chain + ambient traffic clips.
 
-Chain (trainer only, classic simulator untouched): transmitter saturation ->
-narrow VHF band-pass (~350-2700 Hz) -> carrier flutter -> level -> continuous
-static + low hum -> squelch/mic clicks at key-up and key-release.
+Chain (trainer only, classic simulator untouched): deep, fast, steady TTS voice (per-facility /
+per-aircraft voices) -> hard transmitter saturation -> narrow VHF band-pass (~380-2450 Hz) ->
+low-rate codec grit -> carrier flutter -> crackle -> receiver hiss -> squelch bursts at key-up/release.
 """
 import base64
 import hashlib
@@ -37,11 +37,27 @@ VOICES = {
     "p3": "yoZ06aMxZJJ28mfd3POQ",        # Sam
     "p4": "TX3LPaxmHKxFdv7VOQHJ",        # Liam
     "p5": "pqHfZKP75CvOlQylNhV4",        # Bill
+    "p6": "CwhRBWXzGAHq8TQ4Fs17",        # Roger
+    "p7": "bIHbv24MWmeRgasZH58o",        # Will
+    "p8": "N2lVS1w4EtoT3dr4eOWO",        # Callum
+    "p9": "iP95p4xoKVk53GoZ742B",        # Chris
+    "p10": "EXAVITQu4vr4xnSDxMaL",       # Sarah (female pilot)
 }
+# Controllers: one voice per facility (stable hash), so every position sounds like a different person
+CONTROLLERS = {
+    "ground": ["TxGEqnHWrfWFTfGW9XjX", "nPczCjzI2devNBz1zQrb", "cjVigY5qzO86Huf0OWal", "XrExE9yKIg1WjnnlVkGX"],  # Josh, Brian, Eric, Matilda
+    "tower": ["pNInz6obpgDQGcFmaJgB", "pqHfZKP75CvOlQylNhV4", "iP95p4xoKVk53GoZ742B", "XrExE9yKIg1WjnnlVkGX"],    # Adam, Bill, Chris, Matilda
+    "approach": ["onwK4e9ZLuTAKqWW03F9", "nPczCjzI2devNBz1zQrb", "cjVigY5qzO86Huf0OWal", "bIHbv24MWmeRgasZH58o"],  # Daniel, Brian, Eric, Will
+}
+# Pitch factor applied after TTS (lower = deeper). Default controller 0.86, pilot 0.88
+PITCH = {"XrExE9yKIg1WjnnlVkGX": 0.95, "EXAVITQu4vr4xnSDxMaL": 0.95, "nPczCjzI2devNBz1zQrb": 0.93,
+         "pqHfZKP75CvOlQylNhV4": 0.92, "bIHbv24MWmeRgasZH58o": 0.90}
 MODEL = "eleven_multilingual_v2"
-SPEED = {"atc": 1.60, "pilot": 1.30, "atis": 0.95,
-         "p1": 1.25, "p2": 1.35, "p3": 1.45, "p4": 1.30, "p5": 1.40}
+SPEED = {"atc": 1.85, "pilot": 1.75, "atis": 0.95,
+         "p1": 1.70, "p2": 1.80, "p3": 1.85, "p4": 1.75, "p5": 1.80,
+         "p6": 1.75, "p7": 1.80, "p8": 1.70, "p9": 1.80, "p10": 1.75}
 TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
+TTS_STABILITY = 0.85  # steadier, flatter delivery like a real controller
 
 
 def eleven_key() -> Optional[str]:
@@ -51,25 +67,36 @@ def eleven_key() -> Optional[str]:
 
 def voice_for_facility(facility: str) -> str:
     f = (facility or "").lower()
-    if "ground" in f:
-        return VOICES["ground"]
     if "atis" in f or "asos" in f or "awos" in f:
         return VOICES["atis"]
-    if "approach" in f or "departure" in f:
-        return VOICES["approach"]
-    return VOICES["tower"]
+    role = "ground" if "ground" in f else "approach" if ("approach" in f or "departure" in f) else "tower"
+    pool = CONTROLLERS[role]
+    return pool[int(hashlib.sha1(f.encode()).hexdigest(), 16) % len(pool)]
+
+
+def pitch_for(voice_id: str, controller: bool) -> float:
+    return PITCH.get(voice_id, 0.86 if controller else 0.88)
 
 
 # ---------------------------------------------------------------- codec
-def _decode(mp3: bytes, tempo: float = 1.0) -> np.ndarray:
+def _decode(mp3: bytes, tempo: float = 1.0, pitch: float = 1.0) -> np.ndarray:
+    """mp3 -> float mono @SR. tempo = speed-up on top of TTS; pitch < 1 lowers the voice (ElevenLabs mp3 is 44.1 kHz)."""
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
         f.write(mp3)
         src = f.name
     dst = src + ".wav"
     try:
-        af = ["-filter:a", f"atempo={tempo:.3f}"] if abs(tempo - 1) > 0.01 else []
-        subprocess.run([FFMPEG, "-v", "error", "-i", src, *af, "-ac", "1", "-ar", str(SR), "-acodec", "pcm_s16le", "-y", dst],
-                       check=True, capture_output=True)
+        tt = tempo / pitch if abs(pitch - 1) > 0.001 else tempo
+        steps = []
+        while tt > 1.95:
+            steps.append("atempo=1.95")
+            tt /= 1.95
+        if abs(tt - 1) > 0.01:
+            steps.append(f"atempo={tt:.4f}")
+        pre = f"asetrate={int(44100 * pitch)},aresample={SR}" if abs(pitch - 1) > 0.001 else ""
+        af = ",".join(x for x in [pre, *steps] if x)
+        cmd = [FFMPEG, "-v", "error", "-i", src] + (["-filter:a", af] if af else []) + ["-ac", "1", "-ar", str(SR), "-acodec", "pcm_s16le", "-y", dst]
+        subprocess.run(cmd, check=True, capture_output=True)
         with wave.open(dst, "rb") as w:
             return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float64) / 32768.0
     finally:
@@ -126,8 +153,8 @@ def _click(rng, level_db=-6.0) -> np.ndarray:
     return c * 10 ** (level_db / 20)
 
 
-def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, controller: bool = False) -> np.ndarray:
-    """One keyed transmission, LiveATC-like: squelch 'chhk' + muffled narrow VHF voice + hiss.
+def radioize_atis(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, controller: bool = False) -> np.ndarray:
+    """(ATIS only, gentler) One keyed transmission, LiveATC-like: squelch 'chhk' + muffled narrow VHF voice + hiss.
     Far aircraft are weaker, noisier and drop out briefly; the controller is louder and steadier."""
     rng = rng or np.random.default_rng()
     if len(voice) < SR // 10:
@@ -157,6 +184,45 @@ def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, contr
     return np.tanh(out * 1.3) / np.tanh(1.3)
 
 
+HISS_DB = -36.0  # receiver hiss; identical inside transmissions and in the gaps of an exchange
+
+
+def _crush(v: np.ndarray, hz: float) -> np.ndarray:
+    step = max(1, int(SR / hz))
+    return np.repeat(v[::step], step)[:len(v)]
+
+
+def radioize(voice: np.ndarray, rng=None, dist_nm: Optional[float] = None, controller: bool = False) -> np.ndarray:
+    """One keyed transmission, heavily-compressed VHF: hard saturation, narrow band, low-rate codec grit,
+    carrier flutter, crackle, constant hiss under the whole transmission and squelch bursts at key-up/release.
+    Far aircraft are weaker, noisier and crackle more; the controller is louder and steadier."""
+    rng = rng or np.random.default_rng()
+    if len(voice) < SR // 10:
+        return voice
+    d = 2.0 if dist_nm is None else max(0.0, min(12.0, dist_nm))
+    v = voice / (np.max(np.abs(voice)) + 1e-9)
+    drive = 4.5 + (0 if controller else 0.3 * d)
+    v = np.tanh(v * drive) / np.tanh(drive)                    # transmitter saturation
+    v = _bandpass(v, 380, 2450)                                # narrow VHF band
+    v = 0.6 * v + 0.4 * _crush(v, 7000)                        # low-rate codec grit
+    t = np.arange(len(v)) / SR
+    v *= 1 + (0.12 + (0 if controller else 0.01 * d)) * np.sin(2 * np.pi * rng.uniform(5, 9) * t + rng.uniform(0, 6))
+    v *= 10 ** ((-10 if controller else -11.5 - 0.5 * d) / 20) / (np.sqrt(np.mean(v ** 2)) + 1e-12)
+    if not controller and d > 4:                               # brief fades on weak signals
+        for _ in range(int(rng.integers(1, 2 + int(d // 4)))):
+            c = int(rng.integers(0, max(1, len(v) - SR // 8)))
+            w = int(SR * rng.uniform(0.05, 0.12))
+            v[c:c + w] *= np.linspace(1, 0.15, w // 2).tolist() + np.linspace(0.15, 1, w - w // 2).tolist()
+    out = np.concatenate([np.zeros(int(SR * 0.10)), v, np.zeros(int(SR * 0.09))])
+    for i in rng.integers(0, max(1, len(out) - 40), int(len(out) * (0.8 + (0 if controller else 0.15 * d)) / 1000)):
+        out[i:i + int(rng.integers(3, 25))] += rng.uniform(-0.5, 0.5)          # crackle
+    sq = _noise(int(SR * 0.06), rng, -9) * np.hanning(int(SR * 0.06))          # squelch 'chhk'
+    out[:len(sq)] += sq
+    out[-len(sq):] += sq
+    out += _noise(len(out), rng, HISS_DB + (0 if controller else 0.9 * d))     # receiver hiss
+    return np.tanh(out * 1.4) / np.tanh(1.4)
+
+
 def heterodyne(rng=None) -> np.ndarray:
     """Two stations keying at once: short squeal + garble."""
     rng = rng or np.random.default_rng()
@@ -179,9 +245,9 @@ def static_loop(kind: str) -> bytes:
 
 
 def bed(seconds: float, rng=None) -> np.ndarray:
-    """Quiet receiver hiss between transmissions."""
+    """Receiver hiss between transmissions of one exchange (same level as under the voices, so no audible step)."""
     rng = rng or np.random.default_rng()
-    return _noise(int(SR * seconds), rng, -40)
+    return _noise(int(SR * seconds), rng, HISS_DB)
 
 
 # ---------------------------------------------------------------- TTS
@@ -191,7 +257,7 @@ def _tts(text: str, voice_id: str, speed: float) -> Optional[bytes]:
         return None
     from elevenlabs import ElevenLabs, VoiceSettings
     client = ElevenLabs(api_key=key)
-    kwargs = dict(stability=0.5, similarity_boost=0.8, style=0.0, use_speaker_boost=True)
+    kwargs = dict(stability=TTS_STABILITY, similarity_boost=0.8, style=0.0, use_speaker_boost=True)
     try:
         it = client.text_to_speech.convert(text=text, voice_id=voice_id, model_id=MODEL,
                                            voice_settings=VoiceSettings(speed=min(speed, TTS_MAX_SPEED), **kwargs))
@@ -223,9 +289,9 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
         raw = _tts(text, vid, sp)
         if not raw:
             return None, 0
-        data = _decode(raw, sp / min(sp, TTS_MAX_SPEED))
+        data = _decode(raw, sp / min(sp, TTS_MAX_SPEED), 1.0 if role == "atis" else pitch_for(vid, True))
         if radio:
-            data = radioize(data, controller=role != "atis")
+            data = radioize_atis(data) if role == "atis" else radioize(data, controller=True)
         if role == "atis":
             data = np.concatenate([data, np.zeros(int(SR * 2.0))])  # silence between ATIS repetitions
         return base64.b64encode(_encode(data)).decode(), int(len(data) / SR * 1000)
@@ -247,14 +313,14 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
             raw = _tts(text, vid, sp)
             if not raw:
                 return None
-            parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED)), rng, None if who == "atc" else dist_nm, who == "atc"))
+            parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED), pitch_for(vid, who == "atc")), rng, None if who == "atc" else dist_nm, who == "atc"))
             parts.append(np.zeros(int(SR * 0.3)))  # silence between transmissions
         if cross and len(parts) > 2:
             parts.insert(1, heterodyne(rng))
         return _encode(np.concatenate(parts[:-1]))
     try:
         db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
-        mp3 = _cached(f"v5|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached(f"v6|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)
