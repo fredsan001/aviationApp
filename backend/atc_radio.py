@@ -42,6 +42,8 @@ MODEL = "eleven_multilingual_v2"
 SPEED = {"atc": 1.60, "pilot": 1.30, "atis": 0.95,
          "p1": 1.25, "p2": 1.35, "p3": 1.45, "p4": 1.30, "p5": 1.40}
 TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
+# Higher stability = flatter, more repeatable delivery (controllers read phraseology, they do not act it).
+TTS_STABILITY = 0.85
 
 
 def eleven_key() -> Optional[str]:
@@ -76,6 +78,22 @@ def _decode(mp3: bytes, tempo: float = 1.0) -> np.ndarray:
         for p in (src, dst):
             if os.path.exists(p):
                 os.remove(p)
+
+
+def _trim_silence(x: np.ndarray, thresh_db: float = -45.0, keep_ms: int = 40) -> np.ndarray:
+    """Cut TTS lead-in/tail silence so keyed transmissions are dense, like real radio traffic."""
+    if len(x) == 0:
+        return x
+    win = max(1, SR // 100)
+    n = len(x) // win
+    if n == 0:
+        return x
+    rms = np.sqrt(np.mean(x[:n * win].reshape(n, win) ** 2, axis=1)) + 1e-12
+    idx = np.where(20 * np.log10(rms) > thresh_db)[0]
+    if len(idx) == 0:
+        return x
+    keep = int(SR * keep_ms / 1000)
+    return x[max(0, idx[0] * win - keep):min(len(x), (idx[-1] + 1) * win + keep)]
 
 
 def _encode(data: np.ndarray) -> bytes:
@@ -191,7 +209,7 @@ def _tts(text: str, voice_id: str, speed: float) -> Optional[bytes]:
         return None
     from elevenlabs import ElevenLabs, VoiceSettings
     client = ElevenLabs(api_key=key)
-    kwargs = dict(stability=0.5, similarity_boost=0.8, style=0.0, use_speaker_boost=True)
+    kwargs = dict(stability=TTS_STABILITY, similarity_boost=0.8, style=0.0, use_speaker_boost=True)
     try:
         it = client.text_to_speech.convert(text=text, voice_id=voice_id, model_id=MODEL,
                                            voice_settings=VoiceSettings(speed=min(speed, TTS_MAX_SPEED), **kwargs))
@@ -223,7 +241,7 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
         raw = _tts(text, vid, sp)
         if not raw:
             return None, 0
-        data = _decode(raw, sp / min(sp, TTS_MAX_SPEED))
+        data = _trim_silence(_decode(raw, sp / min(sp, TTS_MAX_SPEED)))
         if radio:
             data = radioize(data, controller=role != "atis")
         return base64.b64encode(_encode(data)).decode(), int(len(data) / SR * 1000)
@@ -245,14 +263,14 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
             raw = _tts(text, vid, sp)
             if not raw:
                 return None
-            parts.append(radioize(_decode(raw, sp / min(sp, TTS_MAX_SPEED)), rng, None if who == "atc" else dist_nm, who == "atc"))
+            parts.append(radioize(_trim_silence(_decode(raw, sp / min(sp, TTS_MAX_SPEED))), rng, None if who == "atc" else dist_nm, who == "atc"))
             parts.append(bed(0.35, rng))
         if cross and len(parts) > 2:
             parts.insert(1, heterodyne(rng))
         return _encode(np.concatenate(parts[:-1]))
     try:
         db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
-        mp3 = _cached(f"v4|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached(f"v5|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)
