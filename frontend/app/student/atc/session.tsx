@@ -8,7 +8,7 @@ import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
-import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
+import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, arrivalClear, legOf, planOf, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -271,7 +271,9 @@ export default function Session() {
     const c = planRef.current?.center;
     const dist = c ? Math.hypot((ev.agent.pos.lat - c.lat) * 60, (ev.agent.pos.lon - c.lon) * 60 * Math.cos((c.lat * Math.PI) / 180)) : 2;
     try {
+      const refAg = ev.agent.ref ? agentsRef.current.find((o) => o.cs === ev.agent.ref && (o.stage === 'arr' || o.stage === 'loop')) : undefined;
       const r = await apiService.atcTrainerRadioClip(sessionId!, { key: ev.key, cs: ev.agent.cs, give_way: !!ev.giveWay, dist_nm: dist,
+        flavor: ev.agent.flavor, ref_type: refAg?.type, ref_leg: refAg && planRef.current ? legOf(refAg, planRef.current) : undefined,
         cross: level === 'high' && Math.random() < 0.06 });
       const b2 = busyRef.current;
       if (token !== freqToken.current) { release(); return; }
@@ -298,11 +300,16 @@ export default function Session() {
     const gap: [number, number] = ({ low: [90, 120], medium: [45, 60], high: [15, 25] } as any)[level] || [90, 120];
     let lastFlavor = '';
     const pick = (plan: any, kind: string) => {
-      const opts = Object.keys(plan.events).filter((k) => k.startsWith(kind + ':') && k !== lastFlavor);
+      const opts = Object.keys(plan.events).filter((k) => k.startsWith(kind + ':') && k !== lastFlavor
+        && !(kind === 'arr' && k === 'arr:follow' && !followLeader(plan)));
       const k = opts[Math.floor(Math.random() * opts.length)] || `${kind}:std`;
       lastFlavor = k;
       return k.split(':')[1];
     };
+    // Aircraft an arrival can be sequenced behind: inbound on the standard entry, past the pattern entry, still airborne
+    const followLeader = (plan: any) => agentsRef.current.filter((o) => o.stage === 'arr' && planOf(plan, o) === plan && o.s > 4000
+      && plan.d.arr[plan.td] - o.s > 800 && plan.d.arr[plan.td] - o.s < 14000)
+      .sort((x, y) => y.s - x.s)[0];
     let nextSpawn = Date.now() + 15000;
     let nextKind: 'dep' | 'arr' | 'ovf' = 'arr';
     const id = setInterval(() => {
@@ -316,7 +323,7 @@ export default function Session() {
         (planRef.current as any).seeded = true;
         // Situations already in progress when the session starts
         const seeds = [newAgent(plan, 'dep', free[0], plan.d.out[plan.d.out.length - 1] * 0.45, true, pick(plan, 'dep'))];
-        if (level !== 'low' && free[1]) seeds.push(newAgent(plan, 'arr', free[1], plan.d.arr[plan.d.arr.length - 1] * 0.3, true, pick(plan, 'arr')));
+        if (level !== 'low' && free[1]) seeds.push(newAgent(plan, 'arr', free[1], plan.d.arr[plan.d.arr.length - 1] * 0.3, true, plan.events['arr:full'] ? 'full' : pick(plan, 'arr')));
         if (level === 'high' && free[2]) seeds.push(newAgent(plan, 'ovf', free[2], 0, false, pick(plan, 'ovf')));
         agentsRef.current = seeds;
       } else if (now >= nextSpawn && agentsRef.current.length < maxN && free.length) {
@@ -324,11 +331,20 @@ export default function Session() {
         // A student parked at the ramp doesn't stop departures: they leave from further along the ramp
         const rampFree = rampIsFree(agentsRef.current, plan) && (ss === null || ss < 5 || ss > 90);
         const depStart = ss !== null && ss < 5 ? 100 : 0;
-        const arrFree = !agentsRef.current.some((a) => a.stage === 'arr' && a.s < 4000);
+        // Arrival entry/flavour first: it needs to fit behind everything already inbound (different entries have different lengths)
+        let arrFl: string = 'full';
+        const arrFree = (() => {
+          if (agentsRef.current.some((a) => a.stage === 'arr' && a.s < 4000)) return false;
+          arrFl = pick(plan, 'arr');
+          if (!arrivalClear(agentsRef.current, plan, arrFl)) arrFl = 'full';
+          return arrivalClear(agentsRef.current, plan, arrFl);
+        })();
         const ovfOk = level !== 'low' && !agentsRef.current.some((a) => a.kind === 'ovf');
         const kind = nextKind === 'ovf' && ovfOk ? 'ovf' : nextKind === 'dep' && rampFree ? 'dep' : arrFree ? 'arr' : rampFree ? 'dep' : null;
         if (kind) {
-          agentsRef.current = [...agentsRef.current, newAgent(plan, kind, free[Math.floor(Math.random() * free.length)], kind === 'dep' ? depStart : 0, false, pick(plan, kind))];
+          const na = newAgent(plan, kind, free[Math.floor(Math.random() * free.length)], kind === 'dep' ? depStart : 0, false, kind === 'arr' ? arrFl : pick(plan, kind));
+          if (kind === 'arr' && arrFl === 'follow') na.ref = followLeader(plan)?.cs;
+          agentsRef.current = [...agentsRef.current, na];
           nextKind = kind === 'dep' ? 'arr' : kind === 'arr' ? (Math.random() < 0.3 ? 'ovf' : 'dep') : 'dep';
         }
         nextSpawn = now + rand(gap);

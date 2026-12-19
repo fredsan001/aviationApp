@@ -7,6 +7,7 @@ export interface Agent {
   id: string; cs: string; type: string; voice: string; kind: 'dep' | 'arr' | 'ovf'; flavor: string; laps: number;
   stage: Stage; s: number; fired: string[]; holdUntil: number;
   giveWay?: boolean; hotFrom: number; hotUntil: number; blinkUntil?: number;
+  ref?: string;  // 'follow' flavour: callsign of the aircraft to follow in sequence
   awaitCall?: boolean; callAt?: number; // waiting for its (audible) takeoff-clearance call before rolling
   pos: { lat: number; lon: number; hdg: number; alt: number };
 }
@@ -18,6 +19,7 @@ export interface TrafficEvent {
 const GAP_M = 70;            // queue spacing behind another aircraft on the taxiway
 const STUDENT_GAP_M = 70;   // the student queues this far behind an aircraft taxiing/holding ahead on the lane
 const APPROACH_BUFFER_M = 5000; // an aircraft this close to final blocks the runway for departures
+const ARR_SEP_M = 2500;   // arrivals keep this much distance-to-touchdown between them (also across different entries)
 const HOLD_DEFAULT_MS = 9000; // time at the hold short when nobody hears the Tower exchange
 
 /**
@@ -40,7 +42,40 @@ export function cumDist(path: RoutePt[]) {
 export function preparePlan(plan: any) {
   const d: any = {};
   for (const k of ['out', 'dep', 'arr', 'in', 'loop', 'ovf']) d[k] = cumDist(plan[k]);
-  return { ...plan, d };
+  const base = { ...plan, d };
+  // Arrival flavours that fly another entry into the pattern: their own path / indices (events are keyed by flavour)
+  const arrV: any = {};
+  for (const [name, v] of Object.entries<any>(plan.arr_variants || {})) {
+    arrV[name] = { ...base, arr: v.arr, d: { ...d, arr: cumDist(v.arr) }, final: v.final, td: v.final + 2, exit: v.exit };
+  }
+  return { ...base, arrV };
+}
+
+/** The plan as flown by this aircraft (its own arrival entry when it has one). */
+export function planOf(plan: any, a: { kind: string; flavor: string }) {
+  return (a.kind === 'arr' && plan.arrV?.[a.flavor]) || plan;
+}
+
+/** Metres left to the touchdown point along the aircraft's own arrival path. */
+function remainingM(plan: any, a: Agent) {
+  const P = planOf(plan, a);
+  return P.d.arr[P.td] - a.s;
+}
+
+/** A new arrival of this flavour may appear when it would be behind every aircraft already inbound (plus separation). */
+export function arrivalClear(agents: Agent[], plan: any, flavor: string): boolean {
+  const P = plan.arrV?.[flavor] || plan;
+  const remNew = P.d.arr[P.td];
+  return !agents.some((o) => o.stage === 'arr' && (remNew < remainingM(plan, o) + ARR_SEP_M + 1500 || o.s < 3000));
+}
+
+/** Where an inbound aircraft is, for the sequencing call ("follow the Skyhawk on base"). */
+export function legOf(a: Agent, plan: any): string {
+  const P = planOf(plan, a);
+  const d = P.d.arr;
+  if (a.s >= d[P.final]) return 'final';
+  if (a.s >= d[Math.max(0, P.final - 1)]) return 'base';
+  return 'downwind';
 }
 
 function pathOf(stage: Stage): string {
@@ -69,10 +104,11 @@ export function posAt(path: RoutePt[], cd: number[], s: number) {
  * never cleared to take off with an aircraft about to land.
  */
 export function arrivalState(a: Agent, plan: any): string {
-  const d = plan.d.arr;
-  const finalS = d[plan.final];
-  const baseS = d[Math.max(0, plan.final - 1)];
-  const nm = Math.max(0, ((d[plan.td] ?? finalS) - a.s) / 1852).toFixed(1);
+  const P = planOf(plan, a);
+  const d = P.d.arr;
+  const finalS = d[P.final];
+  const baseS = d[Math.max(0, P.final - 1)];
+  const nm = Math.max(0, ((d[P.td] ?? finalS) - a.s) / 1852).toFixed(1);
   if (a.s >= finalS) return `on short final, ${nm} NM from the runway - RUNWAY NOT AVAILABLE (landing)`;
   if (a.s >= baseS) return `on base/final, ${nm} NM from the runway - RUNWAY NOT AVAILABLE (about to land)`;
   if (a.s >= finalS - APPROACH_BUFFER_M) return `on downwind, ${nm} NM from the runway - RUNWAY NOT AVAILABLE (landing within a minute)`;
@@ -99,7 +135,6 @@ export function newAgent(plan: any, kind: 'dep' | 'arr' | 'ovf', ac: any, s = 0,
 export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, studentS: number | null) {
   const events: TrafficEvent[] = [];
   const outEnd = plan.d.out[plan.d.out.length - 1];
-  const finalS = plan.d.arr[plan.final];
   const conflictS = plan.d.out[plan.conflict];
   const waitS = plan.d.in[plan.wait];
   // The runway is occupied by an aircraft on short final / landing roll, or by a departure that has not lifted off yet
@@ -107,7 +142,7 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
   // (an arrival counts from ~2 km before the final fix: a departure needs time to roll and clear before it lands)
   // Also busy when another aircraft was already cleared at the hold line and is about to roll (checked per aircraft below)
   const runwayBusyFor = (id: string) => agents.some((a) => a.id !== id && (
-    (a.stage === 'arr' && a.s >= finalS - APPROACH_BUFFER_M) || (a.stage === 'dep' && a.s < liftS) ||
+    (a.stage === 'arr' && a.s >= planOf(plan, a).d.arr[planOf(plan, a).final] - APPROACH_BUFFER_M) || (a.stage === 'dep' && a.s < liftS) ||
     (a.stage === 'hold' && a.fired.includes('hold:h'))));
   const laneBusy = agents.some((a) => a.stage === 'out' && a.s < conflictS + GAP_M) || (studentS !== null && studentS < conflictS + GAP_M);
   // An arriving aircraft past its wait point is using the shared ramp segment: departures stay at the ramp
@@ -130,11 +165,13 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
     }
   };
 
+  const rejoined: number[] = [];   // remaining distance of aircraft that re-joined the pattern during this very step
   const next = agents.map((orig) => {
     const a: Agent = { ...orig };
+    const PL = planOf(plan, orig);
     const path = pathOf(a.stage);
-    const cd = plan.d[path];
-    const here = posAt(plan[path], cd, a.s);
+    const cd = PL.d[path];
+    const here = posAt(PL[path], cd, a.s);
     const step = here.spd * 0.5144 * dt;
     if (a.stage === 'out') {
       let limit = outEnd;
@@ -185,11 +222,25 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
       else if (a.fired.includes('yield:in') && !laneBusy) say(a, 'resume:in', 'gnd_resume_in', 'Ground');
       if (a.s >= cd[cd.length - 1]) a.stage = 'done';
     } else {
-      a.s = Math.min(cd[cd.length - 1], a.s + step);
-      if (a.stage === 'arr' && a.laps < 1 && (a.flavor === 'touchgo' || a.flavor === 'goaround') && a.s >= plan.d.arr[plan.td]) {
+      let top = cd[cd.length - 1];
+      if (a.stage === 'arr') {
+        // Sequencing: stay at least ARR_SEP_M (distance to touchdown) behind any aircraft that is closer to landing,
+        // whichever entry it flies (the aircraft slows to the leader's pace instead of overtaking)
+        const myTd = PL.d.arr[PL.td];
+        for (const o of agents) if (o.id !== a.id && o.stage === 'arr') {
+          const remO = remainingM(plan, o);
+          if (remO < myTd - a.s || (remO === myTd - a.s && o.id < a.id)) top = Math.min(top, myTd - (remO + ARR_SEP_M));
+        }
+      }
+      a.s = Math.max(a.s, Math.min(cd[cd.length - 1], a.s + step, top));
+      if (a.stage === 'arr' && a.laps < 1 && (a.flavor === 'touchgo' || a.flavor === 'goaround') && a.s >= PL.d.arr[PL.td]) {
         a.stage = 'loop'; a.s = 0; a.laps += 1;                 // touch-and-go / go-around: back to the downwind
       } else if (a.stage === 'loop' && a.s >= cd[cd.length - 1]) {
-        a.stage = 'arr'; a.s = plan.d.arr[plan.down];
+        // Re-join the pattern only when there is room in the sequence; otherwise keep holding at the end of the circuit
+        const reRem = PL.d.arr[PL.td] - PL.d.arr[PL.down];
+        const crowded = agents.some((o) => o.id !== a.id && o.stage === 'arr' && Math.abs(remainingM(plan, o) - reRem) < ARR_SEP_M + 800)
+          || rejoined.some((r) => Math.abs(r - reRem) < ARR_SEP_M + 800);
+        if (!crowded) { a.stage = 'arr'; a.s = PL.d.arr[PL.down]; rejoined.push(reRem); }
       } else if (a.s >= cd[cd.length - 1]) {
         if (a.stage === 'dep' || a.stage === 'ovf') a.stage = 'done';
         else { a.stage = 'in'; a.s = 0; a.giveWay = laneBusy; }
@@ -197,7 +248,7 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
     }
     // Phase transmissions when an aircraft reaches a waypoint
     if (a.stage !== 'hold' && a.stage !== 'done') {
-      const c2 = plan.d[a.stage];
+      const c2 = PL.d[a.stage];
       for (const e of evList(a)) if (e.stage === a.stage && c2[e.idx] <= a.s + 0.5) {
         const before = events.length;
         fire(a, a.stage, e.idx);
@@ -206,7 +257,7 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
       }
     }
     const pp = pathOf(a.stage === 'done' ? 'dep' : a.stage);
-    const p = posAt(plan[pp], plan.d[pp], a.s);
+    const p = posAt(PL[pp], PL.d[pp], a.s);
     if (a.stage !== 'done') a.pos = { lat: p.lat, lon: p.lon, hdg: p.hdg, alt: p.alt };
     return a;
   }).filter((a) => a.stage !== 'done');

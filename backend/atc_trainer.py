@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import atc_radio
-from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, TRAFFIC_PATHS, FLEET, traffic_scripts, traffic_plan, traffic_lines, rwy_words
+from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, TRAFFIC_PATHS, FLEET, traffic_scripts, traffic_plan, traffic_lines, arr_dir_words, rwy_words
 
 logger = logging.getLogger(__name__)
 
@@ -890,6 +890,9 @@ class ClipReq(BaseModel):
     give_way: bool = False
     dist_nm: Optional[float] = None
     cross: bool = False
+    flavor: Optional[str] = None       # arrival flavour: decides the compass direction spoken in the first call
+    ref_type: Optional[str] = None     # aircraft to follow in sequence
+    ref_leg: Optional[str] = None      # ... and where it is (downwind / base / final)
 
 
 @router.get("/sessions/{session_id}/traffic-plan")
@@ -905,7 +908,8 @@ async def radio_clip(session_id: str, req: ClipReq):
     ap = SCENARIOS[doc["scenario_id"]]["airport"]
     ac = next((f for f in FLEET if f["cs"] == req.cs), FLEET[0])
     try:
-        lines = traffic_lines(ap, req.key, ac, req.give_way, _freq_words(ap["frequencies"].get("Ground", "")))
+        ctx = {"dir": arr_dir_words(ap, req.flavor or "full"), "ref_type": (req.ref_type or "")[:20], "ref_leg": (req.ref_leg or "")[:12]}
+        lines = traffic_lines(ap, req.key, ac, req.give_way, _freq_words(ap["frequencies"].get("Ground", "")), ctx)
     except KeyError:
         raise HTTPException(status_code=400, detail="Unknown phase")
     fac_key = "CTAF" if req.key.startswith("ctaf") else (
