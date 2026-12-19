@@ -88,6 +88,12 @@ export default function Session() {
     return !!(Date.now() < commGrace.current || (b && b.until > Date.now()) || sendingRef.current || recRef.current || pendingReply.current || agentsRef.current.some((a) => a.awaitCall));
   };
   const freqRef = useRef(comActive); freqRef.current = comActive;
+  const pausedRef = useRef(false);
+  // Nobody is keying the frequency (checked again after every network wait, so two transmissions never overlap)
+  const radioFree = () => {
+    const b = busyRef.current;
+    return !(pausedRef.current || sendingRef.current || recRef.current || (b && b.until > Date.now()));
+  };
   const lastAct = useRef(Date.now());
   const cumRef = useRef<number[]>([0]);
 
@@ -187,7 +193,29 @@ export default function Session() {
     } catch { /* ignore */ }
   }, [isWeb]);
 
+  // Pause freezes the clip that is playing and resumes it from the same point (it is not cut or lost)
+  const pausedClip = useRef<{ left: number; text: string; kind: 'atc' | 'traffic' } | null>(null);
+  const pauseRadio = () => {
+    pausedRef.current = true;
+    const b = busyRef.current;
+    if (b && b.until > Date.now() && playerRef.current) {
+      pausedClip.current = { left: b.until - Date.now(), text: b.text, kind: b.kind };
+      try { playerRef.current.pause(); } catch {}
+      setBusy(null); busyRef.current = null;
+    } else pausedClip.current = null;
+    try { atisPlayer.current?.pause(); } catch {}
+  };
+  const resumeRadio = () => {
+    pausedRef.current = false;
+    const pc = pausedClip.current; pausedClip.current = null;
+    if (pc && playerRef.current) {
+      try { playerRef.current.play(); } catch {}
+      markBusy(pc.left, pc.text, pc.kind);
+    }
+  };
+
   const stopClip = () => {
+    pausedClip.current = null;
     clipTimers.current.forEach(clearTimeout); clipTimers.current = [];
     pendingReply.current = null; // a cancelled "standby" reply must never lock the radio
     try { playerRef.current?.pause(); playerRef.current?.remove(); } catch {}
@@ -261,6 +289,7 @@ export default function Session() {
     // Not tuned to that controller: the student simply cannot hear it (as in real life)
     if (!freq || !sameFreq(freqRef.current, freq)) { release(); return; }
     const b = busyRef.current;
+    if (pausedRef.current) { trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt), 1500)); return; }
     // Tuned but the frequency is in use: wait for a gap like a real pilot/controller instead of dropping the call
     if (pendingReply.current || sendingRef.current || recRef.current || (b && b.until > Date.now())) {
       if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
@@ -278,7 +307,7 @@ export default function Session() {
       const b2 = busyRef.current;
       if (token !== freqToken.current) { release(); return; }
       if (stale()) return;
-      if (sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) {
+      if (pausedRef.current || sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) {
         if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
         else release();
         return;
@@ -410,6 +439,7 @@ export default function Session() {
         const r = await apiService.atcTrainerAdvisory(sessionId!, { own: { lat: own.lat, lon: own.lon, hdg: own.hdg, alt: own.alt },
           target: { cs: cand.a.cs, type: cand.a.type, lat: cand.q.lat, lon: cand.q.lon, hdg: cand.q.hdg, alt: cand.q.alt } });
         if (tok !== freqToken.current || !sameFreq(freqRef.current, expectedFreq)) return;
+        if (!radioFree()) { lastAdv.current = 0; advCount.current = Math.max(0, advCount.current - 1); return; }   // someone keyed meanwhile: try again later
         playClip(r.audio_base64);
         markBusy(r.duration_ms, r.atc, 'atc');
         expectReply(r.atc);
@@ -436,6 +466,7 @@ export default function Session() {
       try {
         const r = await apiService.atcTrainerNudge(sessionId!, level, w.text);
         if (tok !== freqToken.current || !sameFreq(freqRef.current, expectedFreq)) return;
+        if (!radioFree()) { awaitRef.current = w; return; }   // the pilot or another aircraft is transmitting: call again later
         playClip(r.audio_base64);
         markBusy(r.duration_ms, r.atc, 'atc');
         if (awaitRef.current) awaitRef.current.since = Date.now() + (r.duration_ms || 2000);
@@ -524,7 +555,7 @@ export default function Session() {
           if (tok !== freqToken.current) { pendingReply.current = null; return; }
           const bb = busyRef.current;
           // Never key over the student or anyone else: try again shortly
-          if (sendingRef.current || recRef.current || (bb && bb.until > Date.now())) {
+          if (pausedRef.current || sendingRef.current || recRef.current || (bb && bb.until > Date.now())) {
             clipTimers.current.push(setTimeout(speakReply, 2500)); return;
           }
           pendingReply.current = null;
@@ -669,7 +700,7 @@ export default function Session() {
       <View style={styles.topBar}>
         <TouchableOpacity testID="atc-close-btn" onPress={confirmExit} style={styles.iconBtn} accessibilityLabel="Salir"><Ionicons name="close" size={22} color={C.text} /></TouchableOpacity>
         <Text style={styles.topTitle} numberOfLines={1}>{session?.callsign} · {sc.airport_icao}</Text>
-        <TouchableOpacity testID="atc-pause-btn" onPress={() => { setPaused((v) => !v); if (!paused) stopClip(); }} style={[styles.pauseBtn, paused && styles.pauseBtnOn]}
+        <TouchableOpacity testID="atc-pause-btn" onPress={() => { if (!paused) pauseRadio(); else resumeRadio(); setPaused((v) => !v); }} style={[styles.pauseBtn, paused && styles.pauseBtnOn]}
           accessibilityLabel={paused ? 'Reanudar' : 'Pausa'}>
           <Ionicons name={paused ? 'play' : 'pause'} size={16} color="#fff" />
           <Text style={styles.pauseText}>{paused ? 'Reanudar' : 'Pausa'}</Text>
