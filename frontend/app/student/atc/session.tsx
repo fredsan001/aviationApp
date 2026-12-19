@@ -17,7 +17,7 @@ const STATUS_COLOR: Record<string, string> = { pending: '#8A99AD', active: '#219
 const STATUS_ICON: Record<string, any> = { pending: 'ellipse-outline', active: 'radio-button-on', done: 'checkmark-circle', needs_correction: 'alert-circle' };
 // Seconds between ambient transmissions by experience level
 const HINT_AFTER_MS = 12000;
-const BASE_SPEED = 3; // 1x on the speed button = 3x real time
+const BASE_SPEED = 2; // 1x on the speed button = 2x real time
 const SPEEDS = [1, 2, 3];   // time acceleration; while anything is said on the radio the clock runs at 1x so map and voice stay in sync
 const NUDGE_AFTER_MS = 25000; // ATC calls again if the pilot does not answer
 const EXPECTS_REPLY = /(taxi|cleared|enter|contact|report|hold short|squawk|traffic|did you copy|say again|turn|follow|number|line up|runway)/i;
