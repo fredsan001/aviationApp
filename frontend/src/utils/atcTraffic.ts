@@ -10,7 +10,10 @@ export interface Agent {
   awaitCall?: boolean; callAt?: number; // waiting for its (audible) takeoff-clearance call before rolling
   pos: { lat: number; lon: number; hdg: number; alt: number };
 }
-export interface TrafficEvent { agent: Agent; key: string; fac: string; giveWay?: boolean; hold?: boolean }
+export interface TrafficEvent {
+  agent: Agent; key: string; fac: string; giveWay?: boolean; hold?: boolean;
+  idx?: number; at?: number;   // waypoint report: where it was triggered and when (a late report is dropped, see session.tsx)
+}
 
 const GAP_M = 70;            // queue spacing behind another aircraft on the taxiway
 const STUDENT_GAP_M = 70;   // the student queues this far behind an aircraft taxiing/holding ahead on the lane
@@ -60,6 +63,22 @@ export function posAt(path: RoutePt[], cd: number[], s: number) {
   };
 }
 
+/**
+ * What an arriving aircraft is doing, in words for the controller model. The runway counts as NOT available
+ * from APPROACH_BUFFER_M before the final fix on (the same rule that holds the AI departures), so the student is
+ * never cleared to take off with an aircraft about to land.
+ */
+export function arrivalState(a: Agent, plan: any): string {
+  const d = plan.d.arr;
+  const finalS = d[plan.final];
+  const baseS = d[Math.max(0, plan.final - 1)];
+  const nm = Math.max(0, ((d[plan.td] ?? finalS) - a.s) / 1852).toFixed(1);
+  if (a.s >= finalS) return `on short final, ${nm} NM from the runway - RUNWAY NOT AVAILABLE (landing)`;
+  if (a.s >= baseS) return `on base/final, ${nm} NM from the runway - RUNWAY NOT AVAILABLE (about to land)`;
+  if (a.s >= finalS - APPROACH_BUFFER_M) return `on downwind, ${nm} NM from the runway - RUNWAY NOT AVAILABLE (landing within a minute)`;
+  return `inbound, ${nm} NM from the runway - runway still free for now`;
+}
+
 /** True when a new departure may appear at the ramp (no inbound aircraft on the shared segment, nobody at the ramp). */
 export function rampFree(agents: Agent[], plan: any) {
   const waitS = plan.d.in[plan.wait];
@@ -107,7 +126,7 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
     a.fired = [...a.fired, tag];
     if (ev) {
       if (ev.key === 'arr_gnd' && a.giveWay) a.fired = [...a.fired, 'yield:in'];   // that call already says "give way"
-      events.push({ agent: a, key: ev.key, fac: ev.fac, giveWay: a.giveWay });
+      events.push({ agent: a, key: ev.key, fac: ev.fac, giveWay: a.giveWay, idx: stage === 'hold' ? undefined : idx, at: now });
     }
   };
 

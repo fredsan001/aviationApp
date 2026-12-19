@@ -8,7 +8,7 @@ import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
-import { preparePlan, newAgent, stepAgents, studentQueueCap, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
+import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -244,6 +244,10 @@ export default function Session() {
     const release = () => {
       if (ev.hold) agentsRef.current = agentsRef.current.map((a) => (a.id === ev.agent.id ? { ...a, awaitCall: false } : a));
     };
+    // A position report that waited too long for a free frequency is dropped: the aircraft is no longer there
+    // (the simulation runs at 3x, so ~12 s later "midfield" would be heard while it is already on final)
+    const stale = () => !ev.hold && ev.idx !== undefined && ev.at !== undefined && Date.now() - ev.at > (ev.idx === 0 ? 30000 : 12000);
+    if (stale()) return;
     // Not tuned to that controller: the student simply cannot hear it (as in real life)
     if (!freq || !sameFreq(freqRef.current, freq)) { release(); return; }
     const b = busyRef.current;
@@ -261,6 +265,7 @@ export default function Session() {
         cross: level === 'high' && Math.random() < 0.06 });
       const b2 = busyRef.current;
       if (token !== freqToken.current) { release(); return; }
+      if (stale()) return;
       if (sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) {
         if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
         else release();
@@ -448,11 +453,10 @@ export default function Session() {
   // What the simulated aircraft are doing right now, so the controller never clears the student into a conflict
   const trafficSummary = () => {
     const plan: any = planRef.current;
-    const finalS = plan?.d?.arr?.[plan.final];
     const liftS = plan?.d?.dep?.[Math.min(2, (plan?.d?.dep?.length || 1) - 1)] ?? 0;
     return agentsRef.current.map((a) => {
       let state = '';
-      if (a.stage === 'arr') state = finalS != null && a.s >= finalS ? 'on short final / landing' : 'inbound in the traffic pattern';
+      if (a.stage === 'arr') state = plan?.d?.arr ? arrivalState(a, plan) : 'inbound in the traffic pattern';
       else if (a.stage === 'loop') state = 'in the traffic pattern';
       else if (a.stage === 'dep') state = a.s < liftS ? 'rolling for takeoff on the runway' : 'departing, already airborne';
       else if (a.stage === 'hold') state = 'holding short of the runway';

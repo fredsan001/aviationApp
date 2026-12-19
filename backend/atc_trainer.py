@@ -563,12 +563,12 @@ def _traffic_block(traffic: Optional[List[dict]]) -> str:
     rows = []
     for t in (traffic or [])[:8]:
         if isinstance(t, dict) and t.get("state"):
-            rows.append(f"- {str(t.get('type', 'aircraft'))[:20]} {str(t.get('cs', ''))[:12]}: {str(t['state'])[:60]}")
+            rows.append(f"- {str(t.get('type', 'aircraft'))[:20]} {str(t.get('cs', ''))[:12]}: {str(t['state'])[:140]}")
     if not rows:
         return "\n\nOTHER TRAFFIC: none at the moment. Do not mention any other aircraft."
     return ("\n\nOTHER TRAFFIC (simulated aircraft the pilot can see on the map; they are real for you):\n" + "\n".join(rows) +
             "\nTRAFFIC RULES: never clear the pilot to take off, land, enter or cross a runway while an aircraft is rolling for takeoff, "
-            "on short final or landing; instead say 'hold short runway <X>, traffic <on final / departing>' (or 'hold position, give way to ...' on the "
+            "on final approach, on short final or landing (any aircraft whose state says 'RUNWAY NOT AVAILABLE'; mention its distance, e.g. 'traffic on downwind' / 'traffic on two mile final'); instead say 'hold short runway <X>, traffic <on final / departing>' (or 'hold position, give way to ...' on the "
             "taxiway) and give the clearance on the pilot's NEXT transmission once the list no longer shows a conflict. "
             "Mention only aircraft listed above, never invent others. In the Spanish instructor comment briefly explain why the pilot had to wait.")
 
