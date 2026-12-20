@@ -2,13 +2,14 @@
   "expo": {
     "name": "AeroEnglish",
     "slug": "aeroenglish-atc-app",
-    "version": "1.0.0",
+    "version": "1.0.7",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
+      "buildNumber": "108",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Se requiere acceso al micrófono para practicar comunicaciones ATC",
         "ITSAppUsesNonExemptEncryption": false
