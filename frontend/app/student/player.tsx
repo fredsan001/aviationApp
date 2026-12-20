@@ -142,7 +142,8 @@ export default function VideoPlayer() {
   const streamUrl = !isWeb && id ? apiService.getVideoStreamUrl(id) : null;
   const videoPlayer = useVideoPlayer(null, (p) => {
     p.timeUpdateEventInterval = 0.25;
-    p.staysActiveInBackground = true;
+    // The app has no background audio (App Store guideline 2.5.4): pause when the app leaves the screen.
+    p.staysActiveInBackground = false;
   });
 
   // Resolve local cached copy first, fall back to streaming while it downloads
@@ -192,13 +193,13 @@ export default function VideoPlayer() {
     };
   }, []);
 
-  // Setup audio mode for mobile - enable background playback
+  // Audio mode while watching: sound even with the silent switch, no background playback
   useEffect(() => {
     if (!isWeb) {
       setAudioModeAsync({
         allowsRecording: false,
         playsInSilentMode: true,
-        shouldPlayInBackground: true,  // Enable background audio
+        shouldPlayInBackground: false,
       });
     }
     

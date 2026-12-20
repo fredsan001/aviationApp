@@ -39,15 +39,10 @@ interface ReviewVideoItemProps {
 }
 
 const ReviewVideoItem = ({ videoUrl, videoId, isActive, isPlaying, isAutoMode, onEnd, registerPlayer, title }: ReviewVideoItemProps) => {
-  // Repasos keep playing with the app in background / screen locked, with lock-screen controls
+  // No background audio (App Store guideline 2.5.4): videos pause when the app goes to background.
   const player = useVideoPlayer({ uri: videoUrl, metadata: { title, artist: 'AeroEnglish · Repasos' } }, (p) => {
-    p.staysActiveInBackground = true;
+    p.staysActiveInBackground = false;
   });
-
-  // Only the active video owns the lock-screen / notification controls
-  useEffect(() => {
-    player.showNowPlayingNotification = isActive;
-  }, [isActive, player]);
 
   useEffect(() => {
     registerPlayer(videoId, player);
@@ -108,7 +103,7 @@ export default function ReviewScreen() {
     await setAudioModeAsync({
       allowsRecording: false,
       playsInSilentMode: true,
-      shouldPlayInBackground: true,
+      shouldPlayInBackground: false,
     });
   };
 

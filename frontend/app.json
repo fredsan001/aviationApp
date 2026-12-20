@@ -10,9 +10,6 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "UIBackgroundModes": [
-          "audio"
-        ],
         "NSMicrophoneUsageDescription": "Se requiere acceso al micrófono para practicar comunicaciones ATC",
         "ITSAppUsesNonExemptEncryption": false
       },
@@ -24,9 +21,7 @@
         "backgroundColor": "#000000"
       },
       "permissions": [
-        "RECORD_AUDIO",
-        "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "RECORD_AUDIO"
       ],
       "package": "com.emergent.skycommapp.iegpjy"
     },
@@ -49,7 +44,7 @@
       [
         "expo-video",
         {
-          "supportsBackgroundPlayback": true,
+          "supportsBackgroundPlayback": false,
           "supportsPictureInPicture": false
         }
       ],
