@@ -178,7 +178,12 @@ export default function Session() {
   const lastTrafficEnd = useRef(0);
   const typingRef = useRef(false); typingRef.current = message.trim().length > 0;
   const awaitRef = useRef<{ since: number; level: number; text: string } | null>(null);
-  const expectReply = (text: string) => { awaitRef.current = EXPECTS_REPLY.test(text) ? { since: Date.now(), level: 0, text } : null; };
+  // A controller only chases an answer to a real instruction; "readback correct", "contact Tower when ready" or
+  // "monitor ..." need no reply (the pilot acts on them later, often on another frequency)
+  const NO_REPLY_NEEDED = /readback correct|when ready|monitor|good day|so long/i;
+  const expectReply = (text: string) => {
+    awaitRef.current = EXPECTS_REPLY.test(text) && !NO_REPLY_NEEDED.test(text) ? { since: Date.now(), level: 0, text } : null;
+  };
   const stat = (event: string) => { apiService.atcTrainerStat(sessionId!, event).catch(() => {}); };
   const markBusy = useCallback((ms: number, text: string, kind: 'atc' | 'traffic') => {
     const until = Date.now() + Math.max(1500, ms);
@@ -713,6 +718,7 @@ export default function Session() {
     }
     // Cut everything on the old frequency in the same instant (ATIS loop, replies, standby follow-ups, traffic)
     freqToken.current += 1;
+    awaitRef.current = null;   // whatever the previous controller was waiting for is not chased by the new one
     try { atisPlayer.current?.pause(); atisPlayer.current?.remove(); } catch {}
     atisPlayer.current = null;
     stopClip();
