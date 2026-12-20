@@ -45,6 +45,7 @@ export interface PathSection {
   phrases?: PathPhrase[];
   learned?: string[];
   quiz_best?: number;
+  pron?: Record<string, number>;
   intro_video?: { id: string; title: string; duration?: number; completed: boolean } | null;
   videos: any[];
   videos_completed: number;
@@ -54,7 +55,7 @@ export interface PathSection {
   unlocked: boolean;
 }
 
-export type StepKey = 'intro' | 'vocab' | 'videos' | 'practice' | 'sim' | 'eval';
+export type StepKey = 'intro' | 'vocab' | 'videos' | 'practice' | 'pron' | 'sim' | 'eval';
 export type StepState = 'done' | 'now' | 'next' | 'lock';
 
 export interface LevelStep {
@@ -102,6 +103,17 @@ export function levelSteps(s: PathSection): LevelStep[] {
       state: practiceDone ? 'done' : 'next',
       label: practiceDone ? `${s.quiz_best}%` : (s.quiz_best ? `Mejor ${s.quiz_best}%` : ''),
       required: true,
+    });
+  }
+  if (nP > 0) {
+    // Pronunciation: say the level's phrases aloud; suggested, not needed to pass the level
+    const scores = Object.values(s.pron || {});
+    const avg = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+    steps.push({
+      key: 'pron', title: 'Pronunciación', sub: 'Di las frases y corrige tus sonidos',
+      state: scores.length >= nP ? 'done' : 'next',
+      label: scores.length ? `${avg}%` : 'Nuevo',
+      required: false,
     });
   }
   steps.push({ key: 'sim', title: 'Simulación ATC', sub: 'Practica en el simulador con tráfico real', state: 'next', label: 'Opcional', required: false });

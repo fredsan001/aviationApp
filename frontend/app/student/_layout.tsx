@@ -52,6 +52,7 @@ export default function StudentLayout() {
       <Stack.Screen name="phrases" options={{ headerShown: false, contentStyle: { backgroundColor: '#0B1220' } }} />
       <Stack.Screen name="atc-listen" options={{ headerShown: false }} />
       <Stack.Screen name="readback" options={{ headerShown: false, gestureEnabled: false, contentStyle: { backgroundColor: '#0B1220' } }} />
+      <Stack.Screen name="pronunciation" options={{ headerShown: false, contentStyle: { backgroundColor: '#0B1220' } }} />
       <Stack.Screen name="lesson" options={{ headerShown: false, contentStyle: { backgroundColor: '#000' } }} />
       <Stack.Screen name="atc/index" options={{ headerShown: false }} />
       <Stack.Screen name="atc/briefing" options={{ headerShown: false }} />

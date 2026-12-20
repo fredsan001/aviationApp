@@ -12,6 +12,7 @@ const STEP_ICON: Record<string, any> = {
   vocab: 'book-outline',
   videos: 'play-circle-outline',
   practice: 'headset-outline',
+  pron: 'mic-outline',
   sim: 'radio-outline',
   eval: 'ribbon-outline',
 };
@@ -71,6 +72,9 @@ export default function LevelScreen() {
       case 'practice':
         router.push({ pathname: '/student/readback' as any, params: { sectionId: level.id, name: level.name } });
         break;
+      case 'pron':
+        router.push({ pathname: '/student/pronunciation' as any, params: { sectionId: level.id, name: level.name } });
+        break;
       case 'sim':
         router.push('/student/atc');
         break;
@@ -86,6 +90,7 @@ export default function LevelScreen() {
     vocab: (level.learned?.length || 0) > 0 ? 'Seguir con el vocabulario' : 'Empezar el vocabulario',
     videos: 'Ver los videos',
     practice: (level.quiz_best || 0) > 0 ? 'Seguir con la práctica' : 'Empezar la práctica',
+    pron: 'Practicar la pronunciación',
     eval: 'Ir a la evaluación',
   };
 

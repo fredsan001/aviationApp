@@ -3022,6 +3022,58 @@ async def save_section_practice(section_id: str, access_code: str, data: Practic
     doc = await db.path_practice.find_one({"section_id": section_id, "access_code": access_code})
     return {"learned": doc.get("learned", []), "quiz_best": doc.get("quiz_best", 0)}
 
+# ---------- Pronunciation practice (Azure Speech pronunciation assessment) ----------
+
+@api_router.get("/path-sections/{section_id}/pronunciation/{access_code}")
+async def get_pronunciation(section_id: str, access_code: str):
+    """The level's phrases to say aloud, with the student's best score for each."""
+    import pronunciation
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    doc = await db.path_practice.find_one({"section_id": section_id, "access_code": access_code}) or {}
+    best = doc.get("pron") or {}
+    phrases = [{"id": p.get("id"), "en": p.get("en", ""), "es": p.get("es", ""), "facility": p.get("facility", "ground"),
+                "best": best.get(p.get("id"))}
+               for p in (section.get("phrases") or []) if p.get("id") and p.get("en")]
+    return {"phrases": phrases, "configured": pronunciation.configured()}
+
+@api_router.post("/path-sections/{section_id}/pronunciation/{access_code}")
+async def assess_pronunciation(section_id: str, access_code: str, phrase_id: str = Form(...), audio: UploadFile = File(...)):
+    """Score a recording of one phrase word by word and phoneme by phoneme, with tips in Spanish."""
+    import pronunciation
+    if not pronunciation.configured():
+        raise HTTPException(status_code=503, detail="La evaluación de pronunciación no está configurada")
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    phrase = next((p for p in (section.get("phrases") or []) if p.get("id") == phrase_id), None)
+    if not phrase:
+        raise HTTPException(status_code=404, detail="Phrase not found")
+    data = await audio.read()
+    if not data or len(data) > 5_000_000:
+        raise HTTPException(status_code=422, detail="Grabación inválida")
+    ext = (audio.filename or "rec.m4a").rsplit(".", 1)[-1]
+    try:
+        wav = await run_in_threadpool(pronunciation.to_wav16k, data, ext, FFMPEG_PATH)
+    except Exception as e:
+        logger.warning(f"pronunciation: audio conversion failed: {e}")
+        return {"ok": False, "reason": "short", "message": "La grabación quedó muy corta. Mantén el micrófono un poco más."}
+    shown, ref = pronunciation.reference(phrase["en"])
+    try:
+        raw = await run_in_threadpool(pronunciation.assess, wav, " ".join(ref))
+    except Exception as e:
+        logger.error(f"pronunciation: Azure request failed: {e}")
+        raise HTTPException(status_code=502, detail="No se pudo evaluar la pronunciación. Intenta de nuevo.")
+    result = pronunciation.feedback(raw, phrase["en"])
+    if result.get("ok"):
+        await db.path_practice.update_one(
+            {"section_id": section_id, "access_code": access_code},
+            {"$max": {f"pron.{phrase_id}": result["score"]}, "$set": {"updated_at": datetime.utcnow()}},
+            upsert=True,
+        )
+    return result
+
 @api_router.post("/path-sections/{section_id}/generate-questions")
 async def generate_section_questions(section_id: str):
     """AI generates written evaluation questions from the section keywords. Admin can edit them afterwards."""
@@ -3146,6 +3198,8 @@ async def get_student_path_sections(access_code: str):
             "learned": [i for i in practice_map.get(s["id"], {}).get("learned", [])
                         if any(p.get("id") == i for p in (s.get("phrases") or []))],
             "quiz_best": practice_map.get(s["id"], {}).get("quiz_best", 0),
+            "pron": {k: v for k, v in (practice_map.get(s["id"], {}).get("pron") or {}).items()
+                     if any(p.get("id") == k for p in (s.get("phrases") or []))},
             "intro_video": await _intro_video(s, progress_map),
             "videos": videos,
             "videos_completed": completed_count,

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { Platform } from 'react-native';
 
 export const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
 
@@ -324,6 +325,29 @@ export const apiService = {
   },
   getReadbackQuiz: async (sectionId: string, n: number = 8) => {
     const response = await api.get(`/path-sections/${sectionId}/readback`, { params: { n }, timeout: 30000 });
+    return response.data;
+  },
+  getPronunciation: async (sectionId: string, accessCode: string) => {
+    const response = await api.get(`/path-sections/${sectionId}/pronunciation/${accessCode}`);
+    return response.data;
+  },
+  assessPronunciation: async (sectionId: string, accessCode: string, phraseId: string, audioUri: string) => {
+    const formData = new FormData();
+    formData.append('phrase_id', phraseId);
+    if (Platform.OS === 'web') {
+      // web recorder gives a blob: URL (webm/opus)
+      const blob = await (await fetch(audioUri)).blob();
+      const ext = (blob.type.split('/')[1] || 'webm').split(';')[0];
+      formData.append('audio', blob, `recording.${ext}`);
+    } else {
+      const ext = (audioUri.split('?')[0].split('.').pop() || 'm4a').toLowerCase();
+      const types: Record<string, string> = { m4a: 'audio/m4a', mp4: 'audio/mp4', caf: 'audio/x-caf', wav: 'audio/wav', '3gp': 'audio/3gpp', aac: 'audio/aac', webm: 'audio/webm' };
+      formData.append('audio', { uri: audioUri, type: types[ext] || 'audio/m4a', name: `recording.${ext}` } as any);
+    }
+    const response = await api.post(`/path-sections/${sectionId}/pronunciation/${accessCode}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 45000,
+    });
     return response.data;
   },
   getPhraseAudioUrl: (text: string, facility: string = 'ground', radio: boolean = true) =>
