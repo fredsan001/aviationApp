@@ -31,6 +31,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "./plugins/withoutEmptyBackgroundModes",
       "expo-router",
       [
         "expo-splash-screen",
@@ -51,7 +52,9 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Se requiere acceso al micrófono para practicar comunicaciones ATC"
+          "microphonePermission": "Se requiere acceso al micrófono para practicar comunicaciones ATC",
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
         }
       ],
       "expo-secure-store",
