@@ -8,7 +8,7 @@ import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
-import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, arrivalClear, legOf, planOf, rampFree as rampIsFree, runwayForStudent, runwayFreeForAI, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
+import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, arrivalClear, legOf, planOf, rampFree as rampIsFree, runwayForStudent, runwayFreeForAI, landingForStudent, cumDist, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -94,6 +94,12 @@ export default function Session() {
   const studentClearedRef = useRef(false);  // a takeoff clearance for the student has been said on the radio
   const pendingClearRef = useRef(false);    // Tower told the student to hold short: it calls back when the runway is free
   const heldRef = useRef(false);
+  // Student arriving to the same runway as the pattern traffic
+  const studentOccRef = useRef(false);      // on short final / landing roll: an AI cleared for takeoff waits too
+  const studentRemRef = useRef<number | null>(null);   // metres to touchdown while inbound (AI arrivals sequence behind)
+  const landClearedRef = useRef(false);     // "cleared to land" has been said to the student
+  const landedAtRef = useRef(0);
+  const arrGeo = useRef<{ total: number; finalLen: number } | null>(null);
   // Nobody is keying the frequency (checked again after every network wait, so two transmissions never overlap)
   const replyWaiting = useRef(false);   // the controller's answer to the student is waiting for a free frequency
   const radioFree = () => {
@@ -406,8 +412,8 @@ export default function Session() {
         const arrFree = (() => {
           if (agentsRef.current.some((a) => a.stage === 'arr' && a.s < 4000)) return false;
           arrFl = pick(plan, 'arr');
-          if (!arrivalClear(agentsRef.current, plan, arrFl)) arrFl = 'full';
-          return arrivalClear(agentsRef.current, plan, arrFl);
+          if (!arrivalClear(agentsRef.current, plan, arrFl, studentRemRef.current)) arrFl = 'full';
+          return arrivalClear(agentsRef.current, plan, arrFl, studentRemRef.current);
         })();
         const ovfOk = level !== 'low' && !agentsRef.current.some((a) => a.kind === 'ovf');
         const kind = nextKind === 'ovf' && ovfOk ? 'ovf' : nextKind === 'dep' && rampFree ? 'dep' : arrFree ? 'arr' : rampFree ? 'dep' : null;
@@ -421,7 +427,8 @@ export default function Session() {
       }
       // A student still parked at the ramp does not block the taxiway (only once moving)
       const sS = studentSRef.current !== null && studentSRef.current < 5 ? null : studentSRef.current;
-      const r = stepAgents(agentsRef.current, plan, BASE_SPEED * (commActive() ? 1 : timeScale), now, sS, studentRwyRef.current);
+      const r = stepAgents(agentsRef.current, plan, BASE_SPEED * (commActive() ? 1 : timeScale), now, sS, studentRwyRef.current,
+        studentOccRef.current, studentRemRef.current);
       agentsRef.current = r.agents;
       r.events.forEach((e) => onTrafficEvent(e));
       setTrafficAc(r.agents);
@@ -441,6 +448,24 @@ export default function Session() {
     const airborne = !!own && own.alt > (sc?.airport?.field_elev_ft || 0) + 100;
     const tkoDone = objectives.some((o) => o.id === 'takeoff' && o.status === 'done');
     studentRwyRef.current = depScn && !airborne && (studentClearedRef.current || tkoDone);
+    studentOccRef.current = studentRwyRef.current;
+    studentRemRef.current = null;
+    // Student arrival: inbound to the same runway as the pattern traffic
+    const arrScn = !!sc && !sc.ctaf && /arrival/.test(sc.id || '');
+    if (arrScn && (sc.geo_route || []).length > 1) {
+      if (!arrGeo.current) {
+        const cd = cumDist(sc.geo_route);
+        arrGeo.current = { total: cd[cd.length - 1], finalLen: cd[cd.length - 1] - cd[cd.length - 2] };
+      }
+      const cum = cumRef.current;
+      const landed = tSec >= (cum[cum.length - 1] ?? 0);
+      if (landed && !landedAtRef.current) landedAtRef.current = Date.now();
+      const rem = arrGeo.current.total - distAt(sc.geo_route, cum, tSec);
+      const rollOut = landed && Date.now() - landedAtRef.current < 30000;   // landing roll / vacating the runway
+      studentRemRef.current = landed ? null : rem;
+      studentRwyRef.current = landed ? rollOut : rem < arrGeo.current.finalLen + 5000;   // no AI takeoff clearance from ~base on
+      studentOccRef.current = landed ? rollOut : rem < 1200;
+    }
   }
 
 
@@ -518,13 +543,51 @@ export default function Session() {
       asking = true;
       const tok = freqToken.current;
       try {
-        const r = await apiService.atcTrainerClearance(sessionId!);
+        const r = await apiService.atcTrainerClearance(sessionId!, 'takeoff');
         if (!r?.atc) { pendingClearRef.current = false; return; }
         const rw2 = planRef.current ? runwayForStudent(agentsRef.current, planRef.current, studentSRef.current) : { available: true };
         if (tok !== freqToken.current || !rw2.available || !radioFree()) return;   // try again on a later tick
-        await apiService.atcTrainerClearanceSaid(sessionId!, r.atc).catch(() => {});
+        await apiService.atcTrainerClearanceSaid(sessionId!, r.atc, 'takeoff').catch(() => {});
         pendingClearRef.current = false;
         studentClearedRef.current = true; studentRwyRef.current = true;
+        playClip(r.audio_base64);
+        markBusy(r.duration_ms, r.atc, 'atc');
+        expectReply(r.atc);
+        setTranscript((t) => [...t, { role: 'atc', text: r.atc, facility: r.facility }]);
+      } catch { /* try again later */ } finally { asking = false; }
+    }, 1000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sc, paused, sessionId, expectedFacility, expectedFreq]);
+
+  // ---------- Arrival: Tower clears the student to land once nobody is ahead of them (after "number two, follow ..."),
+  // or by the turn to final at the latest if the student never reported (never only once they are on the runway)
+  useEffect(() => {
+    if (!sc || sc.ctaf || paused || !sessionId || !/arrival/.test(sc.id || '')) return;
+    let freeSince = 0;
+    let asking = false;
+    const id = setInterval(async () => {
+      const rem = studentRemRef.current;
+      const geo = arrGeo.current;
+      if (landClearedRef.current || asking || doneRef.current || rem === null || !geo) { freeSince = 0; return; }
+      const called = objRef.current.some((o) => o.id === 'initial_call' && o.status === 'done');
+      const due = pendingClearRef.current || rem < geo.finalLen + 1500;
+      if (!called || !due || !/tower/i.test(expectedFacility) || rem < 300) { freeSince = 0; return; }
+      const plan = planRef.current;
+      const lf = plan ? landingForStudent(agentsRef.current, plan, rem) : { available: true, why: '' };
+      if (!lf.available) { freeSince = 0; return; }
+      if (!freeSince) freeSince = Date.now();
+      if (Date.now() - freeSince < 2000) return;
+      if (!radioFree() || pendingReply.current || typingRef.current || !sameFreq(freqRef.current, expectedFreq)) return;
+      asking = true;
+      const tok = freqToken.current;
+      try {
+        const r = await apiService.atcTrainerClearance(sessionId!, 'land');
+        if (!r?.atc) { landClearedRef.current = true; return; }
+        if (tok !== freqToken.current || !radioFree() || landClearedRef.current) return;
+        await apiService.atcTrainerClearanceSaid(sessionId!, r.atc, 'land').catch(() => {});
+        pendingClearRef.current = false;
+        landClearedRef.current = true;
         playClip(r.audio_base64);
         markBusy(r.duration_ms, r.atc, 'atc');
         expectReply(r.atc);
@@ -635,11 +698,15 @@ export default function Session() {
     try {
       const g = routeAt(sc.geo_route || [], cumRef.current, tSec);
       const depScn = !sc.ctaf && /departure/.test(sc.id || '');
-      const runway = depScn && planRef.current && !studentRwyRef.current && level !== 'none'
-        ? runwayForStudent(agentsRef.current, planRef.current, studentSRef.current) : undefined;
+      const arrScn = !sc.ctaf && /arrival/.test(sc.id || '');
+      const runway = !planRef.current || level === 'none' ? undefined
+        : depScn && !studentRwyRef.current ? runwayForStudent(agentsRef.current, planRef.current, studentSRef.current)
+        : arrScn && !landClearedRef.current && studentRemRef.current !== null ? landingForStudent(agentsRef.current, planRef.current, studentRemRef.current)
+        : undefined;
       const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label, traffic: trafficSummary(), runway });
       if (typeof r.pending_clearance === 'boolean') pendingClearRef.current = r.pending_clearance;
       if (r.atc && /cleared for take ?off/i.test(r.atc)) { studentClearedRef.current = true; pendingClearRef.current = false; }
+      if (r.atc && /cleared to land|cleared for the option|cleared touch and go/i.test(r.atc)) { landClearedRef.current = true; pendingClearRef.current = false; }
       const s = await apiService.atcTrainerGetSession(sessionId!);
       const held = r.standby && r.atc ? r.atc : null;
       setTranscript((s.transcript || []).filter((m: any) => !(held && m.role === 'atc' && m.text === held)));

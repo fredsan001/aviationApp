@@ -63,10 +63,29 @@ function remainingM(plan: any, a: Agent) {
 }
 
 /** A new arrival of this flavour may appear when it would be behind every aircraft already inbound (plus separation). */
-export function arrivalClear(agents: Agent[], plan: any, flavor: string): boolean {
+export function arrivalClear(agents: Agent[], plan: any, flavor: string, studentRem: number | null = null): boolean {
   const P = plan.arrV?.[flavor] || plan;
   const remNew = P.d.arr[P.td];
+  // The student inbound to the same runway: a new aircraft starts behind them (or lands well before they get there)
+  if (studentRem !== null && remNew < studentRem + ARR_SEP_M + 1500 && remNew + 6000 > studentRem) return false;
   return !agents.some((o) => o.stage === 'arr' && (remNew < remainingM(plan, o) + ARR_SEP_M + 1500 || o.s < 3000));
+}
+
+/**
+ * Student arriving: may Tower clear them to land now? Not while an AI aircraft ahead of them in the sequence is
+ * still airborne, or a departure is rolling / has been cleared. `why` is Tower's wording.
+ */
+export function landingForStudent(agents: Agent[], plan: any, studentRem: number): { available: boolean; why: string } {
+  const liftS = plan.d.dep[Math.min(2, plan.d.dep.length - 1)] ?? 0;
+  let lead: { a: Agent; rem: number } | null = null;
+  for (const a of agents) if (a.stage === 'arr') {
+    const rem = remainingM(plan, a);
+    if (rem < studentRem && rem > 0 && (!lead || rem > lead.rem)) lead = { a, rem };
+  }
+  if (lead) return { available: false, why: `number two, follow the ${lead.a.type} on ${legOf(lead.a, plan)}` };
+  const dep = agents.find((a) => (a.stage === 'dep' && a.s < liftS) || (a.stage === 'hold' && a.fired.includes('hold:h')));
+  if (dep) return { available: false, why: `continue, traffic ${dep.type} departing` };
+  return { available: true, why: '' };
 }
 
 /** Where an inbound aircraft is, for the sequencing call ("follow the Skyhawk on base"). */
@@ -168,7 +187,13 @@ export function newAgent(plan: any, kind: 'dep' | 'arr' | 'ovf', ac: any, s = 0,
 }
 
 /** Advance every aircraft by dt simulated seconds. studentS = student's distance along the taxi-out lane (or null). */
-export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, studentS: number | null, studentRwy = false) {
+/**
+ * studentRwy: the runway is promised to the student (no new AI takeoff clearance); studentOcc: the student is physically
+ * on it / on short final (an AI that already heard its clearance waits too); studentRem: student inbound to the same
+ * runway, metres to touchdown (AI arrivals sequence behind them).
+ */
+export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, studentS: number | null, studentRwy = false,
+  studentOcc: boolean = studentRwy, studentRem: number | null = null) {
   const events: TrafficEvent[] = [];
   const outEnd = plan.d.out[plan.d.out.length - 1];
   const conflictS = plan.d.out[plan.conflict];
@@ -253,7 +278,7 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
       if (a.awaitCall && now > (a.callAt ?? now) + 40000) { a.awaitCall = false; a.fired = a.fired.filter((f) => f !== 'hold:h'); }
       // Once the clearance was heard the aircraft rolls (it was checked against the traffic right before it was said);
       // it only waits if somebody is physically on the runway
-      const occupied = studentRwy || agents.some((o) => o.id !== a.id && ((o.stage === 'dep' && o.s < liftS)
+      const occupied = studentOcc || agents.some((o) => o.id !== a.id && ((o.stage === 'dep' && o.s < liftS)
         || (o.stage === 'arr' && o.s >= planOf(plan, o).d.arr[planOf(plan, o).final])));
       if (a.fired.includes('hold:h') && now >= a.holdUntil && !occupied && !a.awaitCall) { a.stage = 'dep'; a.s = 0; }
     } else if (a.stage === 'in') {
@@ -277,6 +302,7 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
           const remO = remainingM(plan, o);
           if (remO < myTd - a.s || (remO === myTd - a.s && o.id < a.id)) top = Math.min(top, myTd - (remO + ARR_SEP_M));
         }
+        if (studentRem !== null && studentRem <= myTd - a.s) top = Math.min(top, myTd - (studentRem + ARR_SEP_M));
       }
       a.s = Math.max(a.s, Math.min(cd[cd.length - 1], a.s + step, top));
       if (a.stage === 'arr' && a.laps < 1 && (a.flavor === 'touchgo' || a.flavor === 'goaround') && a.s >= PL.d.arr[PL.td]) {
@@ -285,7 +311,8 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
         // Re-join the pattern only when there is room in the sequence; otherwise keep holding at the end of the circuit
         const reRem = PL.d.arr[PL.td] - PL.d.arr[PL.down];
         const crowded = agents.some((o) => o.id !== a.id && o.stage === 'arr' && Math.abs(remainingM(plan, o) - reRem) < ARR_SEP_M + 800)
-          || rejoined.some((r) => Math.abs(r - reRem) < ARR_SEP_M + 800);
+          || rejoined.some((r) => Math.abs(r - reRem) < ARR_SEP_M + 800)
+          || (studentRem !== null && Math.abs(studentRem - reRem) < ARR_SEP_M + 800);
         if (!crowded) { a.stage = 'arr'; a.s = PL.d.arr[PL.down]; rejoined.push(reRem); }
       } else if (a.s >= cd[cd.length - 1]) {
         if (a.stage === 'dep' || a.stage === 'ovf') a.stage = 'done';

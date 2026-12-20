@@ -418,12 +418,12 @@ export const apiService = {
     const response = await api.post(`/atc/trainer/sessions/${sid}/nudge`, { level, repeat_text }, { timeout: 60000 });
     return response.data;
   },
-  atcTrainerClearance: async (sid: string) => {
-    const response = await api.post(`/atc/trainer/sessions/${sid}/clearance`, {}, { timeout: 60000 });
+  atcTrainerClearance: async (sid: string, kind: 'takeoff' | 'land' = 'takeoff') => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/clearance`, { kind }, { timeout: 60000 });
     return response.data;
   },
-  atcTrainerClearanceSaid: async (sid: string, text: string) => {
-    const response = await api.post(`/atc/trainer/sessions/${sid}/clearance/said`, { text });
+  atcTrainerClearanceSaid: async (sid: string, text: string, kind: 'takeoff' | 'land' = 'takeoff') => {
+    const response = await api.post(`/atc/trainer/sessions/${sid}/clearance/said`, { text, kind });
     return response.data;
   },
   atcTrainerStat: async (sid: string, event: string) => {

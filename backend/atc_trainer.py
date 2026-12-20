@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import atc_radio
-from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, TRAFFIC_PATHS, FLEET, traffic_scripts, traffic_plan, traffic_lines, arr_dir_words, rwy_words
+from atc_data import AIRPORTS, SCENARIOS, CHART_DIR, TRAFFIC_PATHS, FLEET, traffic_scripts, traffic_plan, traffic_lines, arr_dir_words, rwy_words, wind_words
 
 logger = logging.getLogger(__name__)
 
@@ -735,6 +735,32 @@ async def transmit(session_id: str, req: TransmitReq):
         elif re.search(r"hold short|hold position|number two|number three|traffic", atc_text, re.I):
             pending_clearance = True   # told to wait: Tower will call back with the clearance
 
+    # Arrival gate: not "cleared to land" while an aircraft ahead in the sequence is still airborne or a departure is
+    # rolling; Tower says "number two, follow the ..." and clears the student later (the app calls back in time)
+    arr_student = (not s.get("ctaf")) and any(o["id"] == "landing" for o in objs) and "tower" in facility.lower()
+    land_done = any(o["id"] == "landing" and o["status"] == "done" for o in objs)
+    land_cleared = bool(doc.get("land_cleared"))
+    land_blocked = False
+    if arr_student and not land_done and atc_text:
+        clears_land = re.search(r"cleared to land|cleared for the option|cleared touch and go", atc_text, re.I)
+        if land_cleared:
+            # the clearance stands: a bare "readback correct" (or a new sequencing call) after it is not said
+            if not clears_land and re.search(r"readback correct|number two|follow the|continue", atc_text, re.I) \
+                    and not re.search(r"go around|negative|say again|verify", atc_text, re.I):
+                atc_text = ""
+        elif rw is not None and not rw.get("available", True) and clears_land:
+            land_blocked = True
+            why = re.sub(r"[^A-Za-z0-9 ,.\-]", "", str(rw.get("why") or "number two"))[:120] or "number two"
+            atc_text = f"{doc['aircraft_type'].split()[0]} {doc['callsign_phonetic']}, {why}."
+            session_complete = False
+            pending_clearance = True
+            if doc["mode"] == "guided":
+                instructor = ("Hay otra aeronave delante de ti en la secuencia: lee de vuelta ('number two, follow the ...'), "
+                              "síguela y Torre te dará la autorización de aterrizaje cuando corresponda.")
+        elif clears_land:
+            land_cleared = True
+            pending_clearance = False
+
     # Merge objective statuses (an objective already done stays done)
     status_map = {}
     for u in (result.get("objectives") or []):
@@ -745,6 +771,8 @@ async def transmit(session_id: str, req: TransmitReq):
         status_map.pop("tower_contact", None)
     if runway_blocked:
         status_map.pop("takeoff", None)
+    if land_blocked:
+        status_map.pop("landing", None)
     valid = {"pending", "active", "done", "needs_correction"}
     for o in objs:
         ns = status_map.get(o["id"])
@@ -803,8 +831,9 @@ async def transmit(session_id: str, req: TransmitReq):
             "objectives": objs,
             "active_facility": next_facility, "active_frequency": next_freq,
             "complete": session_complete,
-            "pending_clearance": pending_clearance and not student_cleared,
+            "pending_clearance": pending_clearance and not student_cleared and not land_cleared,
             "student_cleared": student_cleared,
+            "land_cleared": land_cleared,
             "updated_at": datetime.utcnow(),
         }, "$push": {"transcript": {"$each": transcript[n0:]}}},
     )
@@ -816,7 +845,7 @@ async def transmit(session_id: str, req: TransmitReq):
         "handoff": {"facility": next_facility, "frequency": next_freq} if handoff else None,
         "instructor": instructor, "objectives": objs,
         "session_complete": session_complete, "standby": standby,
-        "pending_clearance": (pending_clearance and not student_cleared) if dep_student else None,
+        "pending_clearance": (pending_clearance and not student_cleared) if dep_student else (pending_clearance and not land_cleared) if arr_student else None,
     }
 
 
@@ -908,20 +937,35 @@ async def nudge(session_id: str, req: NudgeReq):
     return {"atc": text, "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms([("atc", text)]), "facility": facility}
 
 
+class ClearanceReq(BaseModel):
+    kind: str = "takeoff"   # takeoff | land
+
+
 class ClearanceSaidReq(BaseModel):
     text: str
+    kind: str = "takeoff"
 
 
 @router.post("/sessions/{session_id}/clearance")
-async def clearance(session_id: str):
+async def clearance(session_id: str, req: Optional[ClearanceReq] = None):
     """Tower calls the waiting student back once the runway is free (the app decides when, from the traffic it shows).
     Only builds the transmission; /clearance/said records it once it was actually put on the air."""
     doc = await _get_session(session_id)
     s = SCENARIOS[doc["scenario_id"]]
-    if s.get("ctaf") or not doc.get("pending_clearance"):
+    kind = (req.kind if req else "takeoff")
+    if s.get("ctaf"):
         return {"atc": ""}
     ap = s["airport"]
-    text = f"{doc['aircraft_type'].split()[0]} {doc['callsign_phonetic']}, runway {rwy_words(ap['runway'])}, cleared for takeoff."
+    cs = f"{doc['aircraft_type'].split()[0]} {doc['callsign_phonetic']}"
+    if kind == "land":
+        # Proactive or after "number two": the app only asks when nobody is ahead and the student is still airborne
+        if doc.get("land_cleared") or not any(o["id"] == "landing" for o in doc["objectives"]):
+            return {"atc": ""}
+        text = f"{cs}, wind {wind_words(ap)}, runway {rwy_words(ap['runway'])}, cleared to land."
+    else:
+        if not doc.get("pending_clearance") or doc.get("student_cleared"):
+            return {"atc": ""}
+        text = f"{cs}, runway {rwy_words(ap['runway'])}, cleared for takeoff."
     facility = doc["active_facility"]
     audio, ms = (None, 0)
     if voice_enabled():
@@ -933,7 +977,8 @@ async def clearance(session_id: str):
 async def clearance_said(session_id: str, req: ClearanceSaidReq):
     doc = await _get_session(session_id)
     line = {"role": "atc", "text": req.text[:300], "ts": datetime.utcnow().isoformat(), "facility": doc["active_facility"]}
-    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"pending_clearance": False, "student_cleared": True},
+    flag = "land_cleared" if req.kind == "land" else "student_cleared"
+    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"pending_clearance": False, flag: True},
                                                              "$push": {"transcript": line}})
     return {"ok": True}
 
