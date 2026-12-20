@@ -294,7 +294,7 @@ export const apiService = {
     const response = await api.get('/path-sections');
     return response.data;
   },
-  createPathSection: async (data: { name: string; category_id: string; order: number; keywords: string[]; pass_score: number }) => {
+  createPathSection: async (data: { name: string; category_id: string; order: number; keywords: string[]; pass_score: number; subtitle?: string; description?: string }) => {
     const response = await api.post('/path-sections', data);
     return response.data;
   },
@@ -314,6 +314,16 @@ export const apiService = {
     const response = await api.get(`/path-sections/student/${accessCode}`);
     return response.data;
   },
+  generateSectionPhrases: async (id: string) => {
+    const response = await api.post(`/path-sections/${id}/generate-phrases`, {}, { timeout: 120000 });
+    return response.data;
+  },
+  savePathPractice: async (sectionId: string, accessCode: string, data: { learned?: string[]; score?: number }) => {
+    const response = await api.post(`/path-sections/${sectionId}/practice/${accessCode}`, { learned: data.learned || [], score: data.score ?? null });
+    return response.data;
+  },
+  getPhraseAudioUrl: (text: string, facility: string = 'ground', radio: boolean = true) =>
+    `${API_URL}/api/path/phrase-audio?text=${encodeURIComponent(text)}&facility=${encodeURIComponent(facility)}&radio=${radio ? 1 : 0}`,
   getWrittenEval: async (sectionId: string) => {
     const response = await api.get(`/path-sections/${sectionId}/written-eval`);
     return response.data;

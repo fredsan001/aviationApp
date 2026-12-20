@@ -2828,6 +2828,8 @@ class PathSectionCreate(BaseModel):
     order: int = 0
     keywords: List[str] = []
     pass_score: int = 60
+    subtitle: str = ""
+    description: str = ""
 
 class PathSectionUpdate(BaseModel):
     name: Optional[str] = None
@@ -2837,6 +2839,9 @@ class PathSectionUpdate(BaseModel):
     pass_score: Optional[int] = None
     written_questions: Optional[List[dict]] = None
     is_active: Optional[bool] = None
+    subtitle: Optional[str] = None
+    description: Optional[str] = None
+    phrases: Optional[List[dict]] = None
 
 @api_router.post("/path-sections")
 async def create_path_section(data: PathSectionCreate):
@@ -2847,7 +2852,10 @@ async def create_path_section(data: PathSectionCreate):
         "order": data.order,
         "keywords": data.keywords,
         "pass_score": max(0, min(100, data.pass_score)),
+        "subtitle": data.subtitle.strip(),
+        "description": data.description.strip(),
         "written_questions": [],
+        "phrases": [],
         "is_active": True,
         "created_at": datetime.utcnow(),
     }
@@ -2864,6 +2872,8 @@ async def update_path_section(section_id: str, data: PathSectionUpdate):
     update = {k: v for k, v in data.dict().items() if v is not None}
     if "pass_score" in update:
         update["pass_score"] = max(0, min(100, update["pass_score"]))
+    if "phrases" in update:
+        update["phrases"] = [_clean_phrase(p) for p in update["phrases"] if (p or {}).get("en")]
     if not update:
         raise HTTPException(status_code=422, detail="Nothing to update")
     result = await db.path_sections.update_one({"id": section_id}, {"$set": update})
@@ -2879,7 +2889,117 @@ async def delete_path_section(section_id: str):
         raise HTTPException(status_code=404, detail="Section not found")
     await db.path_eval_results.delete_many({"section_id": section_id})
     await db.path_audio_items.delete_many({"section_id": section_id})
+    await db.path_practice.delete_many({"section_id": section_id})
     return {"message": "Section deleted"}
+
+# ---- Level phrases (vocabulary + practice) ----
+
+PHRASE_FACILITIES = ("ground", "tower", "approach", "atis")
+
+def _clean_phrase(p: dict) -> dict:
+    """Normalise one key phrase of a level."""
+    opts = [str(o).strip() for o in (p.get("options") or []) if str(o).strip()][:4]
+    try:
+        correct = int(p.get("correct", 0))
+    except (TypeError, ValueError):
+        correct = 0
+    fac = str(p.get("facility") or "ground").lower()
+    return {
+        "id": p.get("id") or str(uuid.uuid4()),
+        "en": str(p.get("en", "")).strip(),
+        "es": str(p.get("es", "")).strip(),
+        "facility": fac if fac in PHRASE_FACILITIES else "ground",
+        "atc": str(p.get("atc", "")).strip(),
+        "pilot": str(p.get("pilot", "")).strip(),
+        "question": str(p.get("question", "")).strip(),
+        "options": opts,
+        "correct": correct if 0 <= correct < len(opts) else 0,
+    }
+
+@api_router.post("/path-sections/{section_id}/generate-phrases")
+async def generate_section_phrases(section_id: str):
+    """AI writes the key phrases of a level (with example exchange and a quiz question). Admin can edit them."""
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    keywords = section.get("keywords") or []
+    if not keywords:
+        raise HTTPException(status_code=422, detail="La sección no tiene palabras clave definidas")
+    chat = LlmChat(
+        api_key=os.getenv("EMERGENT_LLM_KEY"),
+        session_id=f"pathp_{section_id}_{int(time.time())}",
+        system_message=(
+            "You write vocabulary lessons of aviation English (FAA radiotelephony, US airports, general aviation) "
+            "for Spanish-speaking student pilots. Return STRICT JSON only: an array of 8 to 12 objects, one per key "
+            "phrase, ordered from the most basic to the most advanced, with keys: "
+            "'en' (the standard phrase as heard on the radio, e.g. 'Hold short of runway one six left'), "
+            "'es' (short natural Latin-American Spanish explanation of what it means / what the pilot must do), "
+            "'facility' (one of ground, tower, approach, atis: who says or hears it), "
+            "'atc' (a realistic full controller transmission using it, callsign like 'Skyhawk three victor' or 'November one two three alpha bravo'), "
+            "'pilot' (the correct pilot readback or call for that transmission), "
+            "'question' (in Spanish, tests understanding of the phrase), "
+            "'options' (array of exactly 3 short Spanish answers, only one correct), "
+            "'correct' (index 0-2 of the correct option; vary it between phrases). "
+            "Use correct FAA phraseology, digits spoken as words in 'en', 'atc' and 'pilot'."
+        ),
+    ).with_model("openai", "gpt-4.1")
+    prompt = f"Level: {section.get('name', '')}. {section.get('description', '')}\nKeywords: {', '.join(keywords)}"
+    response = await chat.send_message(UserMessage(text=prompt))
+    text = response.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    try:
+        items = json.loads(text)
+    except Exception:
+        raise HTTPException(status_code=502, detail="La IA no devolvió un formato válido, intenta de nuevo")
+    if isinstance(items, dict):  # {"phrases": [...]} instead of a bare array
+        items = next((v for v in items.values() if isinstance(v, list)), [])
+    phrases = [_clean_phrase(p) for p in items if isinstance(p, dict) and p.get("en")]
+    await db.path_sections.update_one({"id": section_id}, {"$set": {"phrases": phrases}})
+    return {"phrases": phrases}
+
+def _phrase_audio(text: str, facility: str, radio: bool) -> Optional[bytes]:
+    import atc_radio as ar
+    def build():
+        vid = ar.VOICES["atis"] if facility == "atis" else ar.voice_for_facility(facility)
+        raw = ar._tts(text, vid, 1.0)
+        if not raw:
+            return None
+        data = ar._decode(raw)
+        if radio:
+            data = ar.radioize(data, controller=facility != "atis")
+        return ar._encode(data)
+    return ar._cached(f"phrase1|{int(radio)}|{facility}|{text}", build)
+
+@api_router.get("/path/phrase-audio")
+async def path_phrase_audio(text: str, facility: str = "ground", radio: int = 1):
+    """Slow, clear TTS of a lesson phrase (optionally with the radio effect). Cached on disk."""
+    text = text.strip()
+    if not text or len(text) > 300:
+        raise HTTPException(status_code=422, detail="Texto inválido")
+    fac = facility if facility in PHRASE_FACILITIES else "ground"
+    mp3 = await run_in_threadpool(_phrase_audio, text, fac, bool(radio))
+    if not mp3:
+        raise HTTPException(status_code=503, detail="Audio no disponible")
+    return Response(content=mp3, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+class PracticeUpdate(BaseModel):
+    learned: List[str] = []
+    score: Optional[int] = None
+
+@api_router.post("/path-sections/{section_id}/practice/{access_code}")
+async def save_section_practice(section_id: str, access_code: str, data: PracticeUpdate):
+    """Record phrases the student went through and the best practice-quiz score of a level."""
+    update: dict = {"$set": {"updated_at": datetime.utcnow()}}
+    if data.learned:
+        update["$addToSet"] = {"learned": {"$each": data.learned[:200]}}
+    if data.score is not None:
+        update["$max"] = {"quiz_best": max(0, min(100, data.score))}
+    await db.path_practice.update_one({"section_id": section_id, "access_code": access_code}, update, upsert=True)
+    doc = await db.path_practice.find_one({"section_id": section_id, "access_code": access_code})
+    return {"learned": doc.get("learned", []), "quiz_best": doc.get("quiz_best", 0)}
 
 @api_router.post("/path-sections/{section_id}/generate-questions")
 async def generate_section_questions(section_id: str):
@@ -2949,6 +3069,8 @@ async def get_student_path_sections(access_code: str):
     progress_map = {p["video_id"]: p for p in progress_list}
     results = await db.path_eval_results.find({"access_code": access_code, "passed": True}).to_list(500)
     passed_map = {(r["section_id"], r["eval_type"]): True for r in results}
+    practice = await db.path_practice.find({"access_code": access_code}).to_list(500)
+    practice_map = {p["section_id"]: p for p in practice}
 
     out = []
     previous_completed = True  # first section is always unlocked
@@ -2963,6 +3085,13 @@ async def get_student_path_sections(access_code: str):
             "pass_score": s.get("pass_score", 60),
             "has_written_questions": bool(s.get("written_questions")),
             "keywords_count": len(s.get("keywords") or []),
+            "keywords": s.get("keywords") or [],
+            "subtitle": s.get("subtitle", ""),
+            "description": s.get("description", ""),
+            "phrases": s.get("phrases") or [],
+            "learned": [i for i in practice_map.get(s["id"], {}).get("learned", [])
+                        if any(p.get("id") == i for p in (s.get("phrases") or []))],
+            "quiz_best": practice_map.get(s["id"], {}).get("quiz_best", 0),
             "videos": videos,
             "videos_completed": completed_count,
             "written_passed": written_passed,

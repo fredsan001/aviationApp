@@ -48,6 +48,8 @@ export default function StudentLayout() {
           headerShown: false,
         }} 
       />
+      <Stack.Screen name="level" options={{ headerShown: false, contentStyle: { backgroundColor: '#0B1220' } }} />
+      <Stack.Screen name="phrases" options={{ headerShown: false, contentStyle: { backgroundColor: '#0B1220' } }} />
       <Stack.Screen name="atc/index" options={{ headerShown: false }} />
       <Stack.Screen name="atc/briefing" options={{ headerShown: false }} />
       <Stack.Screen name="atc/session" options={{ headerShown: false, gestureEnabled: false, fullScreenGestureEnabled: false }} />

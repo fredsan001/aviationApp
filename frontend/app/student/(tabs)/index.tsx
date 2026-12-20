@@ -18,6 +18,7 @@ import { useAppStore } from '../../../src/store/appStore';
 import { apiService } from '../../../src/utils/api';
 import { videoCache, CacheStatus } from '../../../src/utils/videoCache';
 import { Video, Category } from '../../../src/types';
+import PathRoute from '../../../src/components/PathRoute';
 
 interface VideoWithProgress extends Video {
   watched_count?: number;
@@ -517,117 +518,7 @@ export default function StudentVideos() {
 
       {/* Videos / Path Sections */}
       {viewMode === 'path' && pathSections.length > 0 ? (
-        <FlatList
-          data={pathSections}
-          keyExtractor={(s) => s.id}
-          contentContainerStyle={styles.videosList}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#2196F3" />
-          }
-          renderItem={({ item: section, index: sIdx }) => {
-            const totalVideos = section.videos.length;
-            const videosDone = totalVideos > 0 ? section.videos_completed === totalVideos : true;
-            return (
-              <View style={[styles.sectionCard, !section.unlocked && styles.sectionCardLocked]}>
-                <View style={styles.sectionHeader}>
-                  <View style={[styles.sectionOrderBadge, section.completed && { backgroundColor: '#4CAF50' }]}>
-                    {section.completed ? (
-                      <Ionicons name="checkmark" size={16} color="#fff" />
-                    ) : (
-                      <Text style={styles.sectionOrderText}>{sIdx + 1}</Text>
-                    )}
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.sectionName}>{section.name}</Text>
-                    <Text style={styles.sectionMeta}>
-                      {totalVideos > 0
-                        ? `${section.videos_completed}/${totalVideos} videos · Aprobar con ${section.pass_score}%`
-                        : `Sin videos · Aprobar con ${section.pass_score}%`}
-                    </Text>
-                  </View>
-                  {!section.unlocked && (
-                    <Ionicons name="lock-closed" size={22} color="#666" />
-                  )}
-                </View>
-
-                {section.unlocked && (
-                  <>
-                    {section.videos.map((v: any) => (
-                      <TouchableOpacity
-                        key={v.id}
-                        style={styles.sectionVideoRow}
-                        onPress={() => router.push({ pathname: '/student/player', params: { id: v.id } })}
-                      >
-                        <Ionicons
-                          name={v.completed ? 'checkmark-circle' : 'play-circle-outline'}
-                          size={20}
-                          color={v.completed ? '#4CAF50' : '#2196F3'}
-                        />
-                        <Text style={styles.sectionVideoTitle} numberOfLines={1}>{v.title}</Text>
-                      </TouchableOpacity>
-                    ))}
-
-                    <View style={styles.sectionEvalRow}>
-                      <TouchableOpacity
-                        style={[
-                          styles.sectionEvalBtn,
-                          section.written_passed && styles.sectionEvalBtnPassed,
-                          !videosDone && styles.sectionEvalBtnDisabled,
-                        ]}
-                        disabled={!videosDone || section.written_passed}
-                        onPress={() => router.push({
-                          pathname: '/student/section-eval',
-                          params: { sectionId: section.id, type: 'written', name: section.name },
-                        })}
-                      >
-                        <Ionicons
-                          name={section.written_passed ? 'checkmark-circle' : 'create-outline'}
-                          size={16}
-                          color={section.written_passed ? '#4CAF50' : videosDone ? '#fff' : '#666'}
-                        />
-                        <Text style={[
-                          styles.sectionEvalText,
-                          section.written_passed && { color: '#4CAF50' },
-                          !videosDone && { color: '#666' },
-                        ]}>
-                          Escrita
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[
-                          styles.sectionEvalBtn,
-                          section.audio_passed && styles.sectionEvalBtnPassed,
-                          !videosDone && styles.sectionEvalBtnDisabled,
-                        ]}
-                        disabled={!videosDone || section.audio_passed}
-                        onPress={() => router.push({
-                          pathname: '/student/section-eval',
-                          params: { sectionId: section.id, type: 'audio', name: section.name },
-                        })}
-                      >
-                        <Ionicons
-                          name={section.audio_passed ? 'checkmark-circle' : 'headset-outline'}
-                          size={16}
-                          color={section.audio_passed ? '#4CAF50' : videosDone ? '#fff' : '#666'}
-                        />
-                        <Text style={[
-                          styles.sectionEvalText,
-                          section.audio_passed && { color: '#4CAF50' },
-                          !videosDone && { color: '#666' },
-                        ]}>
-                          Audio
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    {!videosDone && (
-                      <Text style={styles.sectionHint}>Completa todos los videos para desbloquear las evaluaciones</Text>
-                    )}
-                  </>
-                )}
-              </View>
-            );
-          }}
-        />
+        <PathRoute sections={pathSections} refreshing={refreshing} onRefresh={onRefresh} />
       ) : viewMode === 'path' && pathVideos.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Ionicons name="construct-outline" size={64} color="#FF9800" />

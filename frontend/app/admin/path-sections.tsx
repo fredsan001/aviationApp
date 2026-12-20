@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { apiService } from '../../src/utils/api';
+import { PATH_TEMPLATE, PathPhrase } from '../../src/utils/pathLevels';
 
 interface Section {
   id: string;
@@ -24,6 +25,9 @@ interface Section {
   pass_score: number;
   written_questions: { id: string; question: string; expected_answer: string }[];
   is_active: boolean;
+  subtitle?: string;
+  description?: string;
+  phrases?: PathPhrase[];
 }
 
 export default function AdminPathSections() {
@@ -33,6 +37,8 @@ export default function AdminPathSections() {
   const [saving, setSaving] = useState(false);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [phrasesId, setPhrasesId] = useState<string | null>(null);
+  const [generatingPhrasesId, setGeneratingPhrasesId] = useState<string | null>(null);
 
   // Create/edit modal
   const [modalVisible, setModalVisible] = useState(false);
@@ -41,6 +47,8 @@ export default function AdminPathSections() {
   const [formCategoryId, setFormCategoryId] = useState('');
   const [formKeywords, setFormKeywords] = useState('');
   const [formPassScore, setFormPassScore] = useState('60');
+  const [formSubtitle, setFormSubtitle] = useState('');
+  const [formDescription, setFormDescription] = useState('');
 
   useEffect(() => {
     loadData();
@@ -67,6 +75,8 @@ export default function AdminPathSections() {
     setFormCategoryId(categories[0]?.id || '');
     setFormKeywords('');
     setFormPassScore('60');
+    setFormSubtitle('');
+    setFormDescription('');
     setModalVisible(true);
   };
 
@@ -76,6 +86,8 @@ export default function AdminPathSections() {
     setFormCategoryId(section.category_id);
     setFormKeywords((section.keywords || []).join(', '));
     setFormPassScore(String(section.pass_score));
+    setFormSubtitle(section.subtitle || '');
+    setFormDescription(section.description || '');
     setModalVisible(true);
   };
 
@@ -94,6 +106,8 @@ export default function AdminPathSections() {
           category_id: formCategoryId,
           keywords,
           pass_score: passScore,
+          subtitle: formSubtitle.trim(),
+          description: formDescription.trim(),
         });
       } else {
         await apiService.createPathSection({
@@ -102,6 +116,8 @@ export default function AdminPathSections() {
           order: sections.length,
           keywords,
           pass_score: passScore,
+          subtitle: formSubtitle.trim(),
+          description: formDescription.trim(),
         });
       }
       setModalVisible(false);
@@ -146,6 +162,58 @@ export default function AdminPathSections() {
       Alert.alert('Error', 'No se pudieron generar las preguntas');
     } finally {
       setGeneratingId(null);
+    }
+  };
+
+  const applyTemplate = (t: typeof PATH_TEMPLATE[number]) => {
+    setFormName(t.name);
+    setFormSubtitle(t.subtitle);
+    setFormDescription(t.description);
+    setFormKeywords(t.keywords.join(', '));
+  };
+
+  const generatePhrases = async (section: Section) => {
+    if (!section.keywords?.length) {
+      Alert.alert('Sin palabras clave', 'Agrega palabras clave a la sección primero (editar).');
+      return;
+    }
+    setGeneratingPhrasesId(section.id);
+    try {
+      await apiService.generateSectionPhrases(section.id);
+      await loadData();
+      setPhrasesId(section.id);
+    } catch (e) {
+      Alert.alert('Error', 'No se pudieron generar las frases');
+    } finally {
+      setGeneratingPhrasesId(null);
+    }
+  };
+
+  const updatePhrase = (section: Section, pId: string, field: 'en' | 'es' | 'atc' | 'pilot', value: string) => {
+    setSections(prev => prev.map(s => s.id !== section.id ? s : {
+      ...s,
+      phrases: (s.phrases || []).map(p => p.id === pId ? { ...p, [field]: value } : p),
+    }));
+  };
+
+  const removePhrase = (section: Section, pId: string) => {
+    setSections(prev => prev.map(s => s.id !== section.id ? s : {
+      ...s,
+      phrases: (s.phrases || []).filter(p => p.id !== pId),
+    }));
+  };
+
+  const savePhrases = async (section: Section) => {
+    const current = sections.find(s => s.id === section.id);
+    if (!current) return;
+    setSaving(true);
+    try {
+      await apiService.updatePathSection(section.id, { phrases: current.phrases || [] });
+      Alert.alert('Guardado', 'Frases actualizadas');
+    } catch (e) {
+      Alert.alert('Error', 'No se pudieron guardar las frases');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -204,8 +272,9 @@ export default function AdminPathSections() {
     <SafeAreaView style={styles.container} edges={['bottom']}>
       <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 100 }}>
         <Text style={styles.intro}>
-          Crea secciones que los alumnos desbloquean en orden. Cada sección requiere completar
-          sus videos y aprobar las evaluaciones escrita y de audio.
+          Crea los niveles que los alumnos desbloquean en orden. Cada nivel requiere completar
+          sus videos y aprobar las evaluaciones escrita y de audio. Genera las frases clave con IA
+          para el vocabulario y la práctica de escucha.
         </Text>
 
         {sections.length === 0 && (
@@ -230,8 +299,9 @@ export default function AdminPathSections() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionName}>{section.name}</Text>
                 <Text style={styles.sectionMeta}>
-                  {categoryName(section.category_id)} · Aprobar: {section.pass_score}% · {section.keywords?.length || 0} palabras clave
+                  {categoryName(section.category_id)} · Aprobar: {section.pass_score}% · {section.keywords?.length || 0} palabras clave · {section.phrases?.length || 0} frases
                 </Text>
+                {!!section.subtitle && <Text style={styles.sectionMeta}>{section.subtitle}</Text>}
               </View>
               <TouchableOpacity style={styles.iconBtn} onPress={() => openEdit(section)}>
                 <Ionicons name="pencil" size={18} color="#2196F3" />
@@ -306,6 +376,57 @@ export default function AdminPathSections() {
                 </TouchableOpacity>
               </View>
             )}
+
+            <View style={styles.questionActions}>
+              <TouchableOpacity
+                style={[styles.generateBtn, { backgroundColor: '#B7791F' }]}
+                onPress={() => generatePhrases(section)}
+                disabled={generatingPhrasesId === section.id}
+              >
+                {generatingPhrasesId === section.id ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="chatbubbles" size={15} color="#fff" />
+                )}
+                <Text style={styles.generateBtnText}>
+                  {section.phrases?.length ? 'Regenerar frases (IA)' : 'Generar frases (IA)'}
+                </Text>
+              </TouchableOpacity>
+              {(section.phrases?.length || 0) > 0 && (
+                <TouchableOpacity
+                  style={styles.expandBtn}
+                  onPress={() => setPhrasesId(phrasesId === section.id ? null : section.id)}
+                >
+                  <Text style={styles.expandBtnText}>{section.phrases!.length} frases</Text>
+                  <Ionicons name={phrasesId === section.id ? 'chevron-up' : 'chevron-down'} size={14} color="#FF9800" />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {phrasesId === section.id && (section.phrases?.length || 0) > 0 && (
+              <View style={styles.questionsBox}>
+                {section.phrases!.map((ph, pIdx) => (
+                  <View key={ph.id} style={styles.questionItem}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <Text style={styles.questionLabel}>Frase {pIdx + 1} · {ph.facility}</Text>
+                      <TouchableOpacity onPress={() => removePhrase(section, ph.id)} style={{ padding: 6 }}>
+                        <Ionicons name="close-circle" size={18} color="#F44336" />
+                      </TouchableOpacity>
+                    </View>
+                    <TextInput style={styles.questionInput} value={ph.en} onChangeText={(t) => updatePhrase(section, ph.id, 'en', t)} multiline />
+                    <Text style={styles.questionLabel}>Significado (español)</Text>
+                    <TextInput style={styles.questionInput} value={ph.es} onChangeText={(t) => updatePhrase(section, ph.id, 'es', t)} multiline />
+                    <Text style={styles.questionLabel}>Ejemplo ATC</Text>
+                    <TextInput style={styles.questionInput} value={ph.atc} onChangeText={(t) => updatePhrase(section, ph.id, 'atc', t)} multiline />
+                    <Text style={styles.questionLabel}>Respuesta del piloto</Text>
+                    <TextInput style={styles.questionInput} value={ph.pilot} onChangeText={(t) => updatePhrase(section, ph.id, 'pilot', t)} multiline />
+                  </View>
+                ))}
+                <TouchableOpacity style={styles.saveQuestionsBtn} onPress={() => savePhrases(section)} disabled={saving}>
+                  {saving ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.saveQuestionsBtnText}>Guardar frases</Text>}
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         ))}
       </ScrollView>
@@ -322,6 +443,18 @@ export default function AdminPathSections() {
               {editingSection ? 'Editar Sección' : 'Nueva Sección'}
             </Text>
             <ScrollView>
+              <Text style={styles.fieldLabel}>Plantilla (opcional): rellena los campos</Text>
+              <View style={styles.categoryPicker}>
+                {PATH_TEMPLATE.map((t, i) => (
+                  <TouchableOpacity
+                    key={t.name}
+                    style={[styles.categoryOption, formName === t.name && styles.categoryOptionActive]}
+                    onPress={() => applyTemplate(t)}
+                  >
+                    <Text style={[styles.categoryOptionText, formName === t.name && { color: '#fff' }]}>{i + 1}. {t.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
               <Text style={styles.fieldLabel}>Nombre</Text>
               <TextInput
                 style={styles.fieldInput}
@@ -329,6 +462,23 @@ export default function AdminPathSections() {
                 onChangeText={setFormName}
                 placeholder="Ej: Nivel 1 - Ground Operations"
                 placeholderTextColor="#555"
+              />
+              <Text style={styles.fieldLabel}>Subtítulo (línea corta en la ruta)</Text>
+              <TextInput
+                style={styles.fieldInput}
+                value={formSubtitle}
+                onChangeText={setFormSubtitle}
+                placeholder="Taxi via, hold short, cross, follow"
+                placeholderTextColor="#555"
+              />
+              <Text style={styles.fieldLabel}>Objetivo del nivel</Text>
+              <TextInput
+                style={[styles.fieldInput, { minHeight: 60 }]}
+                value={formDescription}
+                onChangeText={setFormDescription}
+                placeholder="Entiende y lee de vuelta las instrucciones de Ground..."
+                placeholderTextColor="#555"
+                multiline
               />
               <Text style={styles.fieldLabel}>Categoría de videos</Text>
               <View style={styles.categoryPicker}>
