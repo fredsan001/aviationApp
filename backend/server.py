@@ -681,10 +681,12 @@ async def get_videos(category: Optional[str] = None):
         {"$limit": 500},
     ]
     videos = await db.videos.aggregate(pipeline).to_list(500)
+    lesson_ids = set(await db.path_sections.distinct("intro_video_id")) - {"", None}
     # Normalize legacy docs that predate the publish feature
     for v in videos:
         v.setdefault("is_published", True)
         v.setdefault("published_at", None)
+        v["is_lesson"] = v.get("id") in lesson_ids
     return serialize_doc(videos)
 
 @api_router.get("/videos/{video_id}")
@@ -2830,6 +2832,8 @@ class PathSectionCreate(BaseModel):
     pass_score: int = 60
     subtitle: str = ""
     description: str = ""
+    video_ids: List[str] = []
+    intro_video_id: str = ""
 
 class PathSectionUpdate(BaseModel):
     name: Optional[str] = None
@@ -2842,6 +2846,8 @@ class PathSectionUpdate(BaseModel):
     subtitle: Optional[str] = None
     description: Optional[str] = None
     phrases: Optional[List[dict]] = None
+    video_ids: Optional[List[str]] = None
+    intro_video_id: Optional[str] = None  # "" clears it
 
 @api_router.post("/path-sections")
 async def create_path_section(data: PathSectionCreate):
@@ -2854,6 +2860,8 @@ async def create_path_section(data: PathSectionCreate):
         "pass_score": max(0, min(100, data.pass_score)),
         "subtitle": data.subtitle.strip(),
         "description": data.description.strip(),
+        "video_ids": list(dict.fromkeys(data.video_ids)),
+        "intro_video_id": (data.intro_video_id or "").strip(),
         "written_questions": [],
         "phrases": [],
         "is_active": True,
@@ -2874,6 +2882,8 @@ async def update_path_section(section_id: str, data: PathSectionUpdate):
         update["pass_score"] = max(0, min(100, update["pass_score"]))
     if "phrases" in update:
         update["phrases"] = [_clean_phrase(p) for p in update["phrases"] if (p or {}).get("en")]
+    if "video_ids" in update:
+        update["video_ids"] = list(dict.fromkeys(v for v in update["video_ids"] if v))
     if not update:
         raise HTTPException(status_code=422, detail="Nothing to update")
     result = await db.path_sections.update_one({"id": section_id}, {"$set": update})
@@ -3038,10 +3048,27 @@ async def generate_section_questions(section_id: str):
 
 async def _section_progress(section: dict, progress_map: dict, passed_map: dict):
     """Compute a student's completion state for one section."""
-    videos = await db.videos.find({
-        "$or": [{"category_ids": section["category_id"]}, {"category_id": section["category_id"]}],
-        "is_published": {"$ne": False},
-    }).sort("created_at", 1).to_list(200)
+    chosen = section.get("video_ids") or []
+    if chosen:
+        # Videos picked for this level in the admin, in the admin's order
+        found = await db.videos.find({"id": {"$in": chosen}, "is_published": {"$ne": False}}).to_list(200)
+        by_id = {v["id"]: v for v in found}
+        videos = [by_id[i] for i in chosen if i in by_id]
+    else:
+        # Fallback: every published video of the level's category.
+        # Videos store category NAMES ("category" / "categories"), sections store the id.
+        cat_id = section["category_id"]
+        match = [{"category_ids": cat_id}, {"category_id": cat_id}]
+        cat = await db.categories.find_one({"id": cat_id})
+        if cat and cat.get("name"):
+            match += [{"category": cat["name"]}, {"categories": cat["name"]}]
+        videos = await db.videos.find({
+            "$or": match,
+            "is_published": {"$ne": False},
+        }).sort("created_at", 1).to_list(200)
+    # The level's lesson video ("Clase" step) is not one of its radio videos
+    intro_id = section.get("intro_video_id") or ""
+    videos = [v for v in videos if v["id"] != intro_id]
     video_list = []
     completed_count = 0
     for v in videos:
@@ -3057,6 +3084,22 @@ async def _section_progress(section: dict, progress_map: dict, passed_map: dict)
     videos_done = completed_count == len(video_list) and len(video_list) > 0 if video_list else True
     section_completed = videos_done and written_passed and audio_passed
     return video_list, completed_count, written_passed, audio_passed, section_completed
+
+async def _intro_video(section: dict, progress_map: dict):
+    """The level's lesson video for the "Clase" step (shown even if hidden from the video list)."""
+    vid = section.get("intro_video_id")
+    if not vid:
+        return None
+    v = await db.videos.find_one({"id": vid}, {"_id": 0, "subtitles": 0})
+    if not v or v.get("is_processing"):
+        return None
+    p = progress_map.get(vid, {})
+    return {
+        "id": v["id"],
+        "title": v.get("title", ""),
+        "duration": v.get("duration"),
+        "completed": p.get("completed", False),
+    }
 
 @api_router.get("/path-sections/student/{access_code}")
 async def get_student_path_sections(access_code: str):
@@ -3092,6 +3135,7 @@ async def get_student_path_sections(access_code: str):
             "learned": [i for i in practice_map.get(s["id"], {}).get("learned", [])
                         if any(p.get("id") == i for p in (s.get("phrases") or []))],
             "quiz_best": practice_map.get(s["id"], {}).get("quiz_best", 0),
+            "intro_video": await _intro_video(s, progress_map),
             "videos": videos,
             "videos_completed": completed_count,
             "written_passed": written_passed,

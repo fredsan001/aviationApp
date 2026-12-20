@@ -28,11 +28,14 @@ interface Section {
   subtitle?: string;
   description?: string;
   phrases?: PathPhrase[];
+  video_ids?: string[];
+  intro_video_id?: string;
 }
 
 export default function AdminPathSections() {
   const [sections, setSections] = useState<Section[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
+  const [allVideos, setAllVideos] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
@@ -49,6 +52,10 @@ export default function AdminPathSections() {
   const [formPassScore, setFormPassScore] = useState('60');
   const [formSubtitle, setFormSubtitle] = useState('');
   const [formDescription, setFormDescription] = useState('');
+  const [formVideoIds, setFormVideoIds] = useState<string[]>([]);
+  const [videoSearch, setVideoSearch] = useState('');
+  const [formIntroId, setFormIntroId] = useState('');
+  const [introPickerOpen, setIntroPickerOpen] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -56,12 +63,14 @@ export default function AdminPathSections() {
 
   const loadData = async () => {
     try {
-      const [sectionsData, categoriesData] = await Promise.all([
+      const [sectionsData, categoriesData, videosData] = await Promise.all([
         apiService.getPathSections(),
         apiService.getCategories(),
+        apiService.getVideos().catch(() => []),
       ]);
       setSections(sectionsData);
       setCategories(categoriesData);
+      setAllVideos(videosData || []);
     } catch (e) {
       console.error('Error loading sections:', e);
     } finally {
@@ -77,6 +86,10 @@ export default function AdminPathSections() {
     setFormPassScore('60');
     setFormSubtitle('');
     setFormDescription('');
+    setFormVideoIds([]);
+    setVideoSearch('');
+    setFormIntroId('');
+    setIntroPickerOpen(false);
     setModalVisible(true);
   };
 
@@ -88,6 +101,10 @@ export default function AdminPathSections() {
     setFormPassScore(String(section.pass_score));
     setFormSubtitle(section.subtitle || '');
     setFormDescription(section.description || '');
+    setFormVideoIds(section.video_ids || []);
+    setVideoSearch('');
+    setFormIntroId(section.intro_video_id || '');
+    setIntroPickerOpen(false);
     setModalVisible(true);
   };
 
@@ -108,6 +125,8 @@ export default function AdminPathSections() {
           pass_score: passScore,
           subtitle: formSubtitle.trim(),
           description: formDescription.trim(),
+          video_ids: formVideoIds,
+          intro_video_id: formIntroId,
         });
       } else {
         await apiService.createPathSection({
@@ -118,6 +137,8 @@ export default function AdminPathSections() {
           pass_score: passScore,
           subtitle: formSubtitle.trim(),
           description: formDescription.trim(),
+          video_ids: formVideoIds,
+          intro_video_id: formIntroId,
         });
       }
       setModalVisible(false);
@@ -260,6 +281,50 @@ export default function AdminPathSections() {
 
   const categoryName = (id: string) => categories.find(c => c.id === id)?.name || '—';
 
+  const toggleVideo = (id: string) => {
+    setFormVideoIds(prev => prev.includes(id) ? prev.filter(v => v !== id) : [...prev, id]);
+  };
+
+  const moveVideo = (id: string, direction: -1 | 1) => {
+    setFormVideoIds(prev => {
+      const i = prev.indexOf(id);
+      const j = i + direction;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  };
+
+  const videoTags = (v: any) => {
+    const tags: string[] = v.categories?.length ? v.categories : (v.category ? [v.category] : []);
+    return tags.join(' · ') || 'Sin categoría';
+  };
+
+  // Picked videos first (in level order), then the rest: same-category ones before others
+  const formCategoryName = categoryName(formCategoryId);
+  const q = videoSearch.trim().toLowerCase();
+  const pickedVideos = formVideoIds.map(id => allVideos.find(v => v.id === id)).filter(Boolean);
+  const introVideo = formIntroId ? allVideos.find(v => v.id === formIntroId) : null;
+  const pickIntro = (id: string) => {
+    setFormIntroId(id);
+    setFormVideoIds(prev => prev.filter(v => v !== id));
+    setIntroPickerOpen(false);
+  };
+  const otherVideos = allVideos
+    .filter(v => !formVideoIds.includes(v.id) && v.id !== formIntroId)
+    .filter(v => !q || (v.title || '').toLowerCase().includes(q) || videoTags(v).toLowerCase().includes(q))
+    .sort((a, b) => {
+      const inCat = (v: any) => (v.category === formCategoryName || (v.categories || []).includes(formCategoryName)) ? 0 : 1;
+      return inCat(a) - inCat(b);
+    });
+
+  const videosLabel = (section: Section) => {
+    const n = section.video_ids?.length || 0;
+    const vids = n > 0 ? `${n} video${n === 1 ? '' : 's'} elegido${n === 1 ? '' : 's'}` : 'videos por categoría';
+    return section.intro_video_id ? `con clase · ${vids}` : vids;
+  };
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -299,7 +364,7 @@ export default function AdminPathSections() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionName}>{section.name}</Text>
                 <Text style={styles.sectionMeta}>
-                  {categoryName(section.category_id)} · Aprobar: {section.pass_score}% · {section.keywords?.length || 0} palabras clave · {section.phrases?.length || 0} frases
+                  {categoryName(section.category_id)} · Aprobar: {section.pass_score}% · {section.keywords?.length || 0} palabras clave · {section.phrases?.length || 0} frases · {videosLabel(section)}
                 </Text>
                 {!!section.subtitle && <Text style={styles.sectionMeta}>{section.subtitle}</Text>}
               </View>
@@ -494,6 +559,84 @@ export default function AdminPathSections() {
                   </TouchableOpacity>
                 ))}
               </View>
+              <Text style={styles.fieldLabel}>Video de clase (opcional)</Text>
+              <Text style={styles.videoHint}>
+                La explicación del nivel. El alumno la ve primero, a pantalla completa, en el paso "Clase". No sale en la lista general de videos.
+              </Text>
+              {introVideo ? (
+                <View style={[styles.videoRow, styles.videoRowPicked]}>
+                  <Ionicons name="school-outline" size={18} color="#FF9800" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.videoTitle} numberOfLines={1}>{introVideo.title}</Text>
+                    <Text style={styles.videoTags} numberOfLines={1}>{videoTags(introVideo)}</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setFormIntroId('')} style={styles.videoIconBtn}>
+                    <Ionicons name="close-circle" size={18} color="#F44336" />
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <TouchableOpacity style={styles.videoRow} onPress={() => setIntroPickerOpen(!introPickerOpen)}>
+                  <Ionicons name="school-outline" size={18} color="#888" />
+                  <Text style={[styles.videoTitle, { flex: 1, color: '#aaa' }]}>
+                    {formIntroId ? 'El video elegido ya no existe' : 'Elegir video de clase'}
+                  </Text>
+                  <Ionicons name={introPickerOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#888" />
+                </TouchableOpacity>
+              )}
+              {introPickerOpen && !introVideo && allVideos.map((v: any) => (
+                <TouchableOpacity key={v.id} style={[styles.videoRow, { marginLeft: 16 }]} onPress={() => pickIntro(v.id)}>
+                  <Ionicons name="radio-button-off" size={16} color="#FF9800" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.videoTitle} numberOfLines={1}>{v.title}</Text>
+                    <Text style={styles.videoTags} numberOfLines={1}>{videoTags(v)}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+              <Text style={styles.fieldLabel}>Videos del nivel</Text>
+              <Text style={styles.videoHint}>
+                Toca para añadir o quitar. Se muestran en este orden. Si no eliges ninguno, el nivel usa todos los videos publicados de la categoría.
+              </Text>
+              {pickedVideos.map((v: any, i: number) => (
+                <View key={v.id} style={[styles.videoRow, styles.videoRowPicked]}>
+                  <Text style={styles.videoNum}>{i + 1}</Text>
+                  <TouchableOpacity style={{ flex: 1 }} onPress={() => toggleVideo(v.id)}>
+                    <Text style={styles.videoTitle} numberOfLines={1}>{v.title}</Text>
+                    <Text style={styles.videoTags} numberOfLines={1}>
+                      {videoTags(v)}{v.is_published === false ? ' · No publicado' : ''}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => moveVideo(v.id, -1)} style={styles.videoIconBtn}>
+                    <Ionicons name="chevron-up" size={16} color="#888" />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => moveVideo(v.id, 1)} style={styles.videoIconBtn}>
+                    <Ionicons name="chevron-down" size={16} color="#888" />
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => toggleVideo(v.id)} style={styles.videoIconBtn}>
+                    <Ionicons name="close-circle" size={18} color="#F44336" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {allVideos.length > 5 && (
+                <TextInput
+                  style={[styles.fieldInput, { marginTop: 6 }]}
+                  value={videoSearch}
+                  onChangeText={setVideoSearch}
+                  placeholder="Buscar video..."
+                  placeholderTextColor="#555"
+                />
+              )}
+              {otherVideos.map((v: any) => (
+                <TouchableOpacity key={v.id} style={styles.videoRow} onPress={() => toggleVideo(v.id)}>
+                  <Ionicons name="add-circle-outline" size={18} color="#FF9800" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.videoTitle} numberOfLines={1}>{v.title}</Text>
+                    <Text style={styles.videoTags} numberOfLines={1}>
+                      {videoTags(v)}{v.is_published === false ? ' · No publicado' : ''}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+              {allVideos.length === 0 && <Text style={styles.videoHint}>No hay videos subidos.</Text>}
               <Text style={styles.fieldLabel}>Palabras clave (separadas por coma)</Text>
               <TextInput
                 style={[styles.fieldInput, { minHeight: 60 }]}
@@ -707,6 +850,44 @@ const styles = StyleSheet.create({
     padding: 12,
     color: '#fff',
     fontSize: 14,
+  },
+  videoHint: {
+    color: '#666',
+    fontSize: 12,
+    marginBottom: 6,
+  },
+  videoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#2A2A2A',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 6,
+  },
+  videoRowPicked: {
+    borderWidth: 1,
+    borderColor: '#FF9800',
+  },
+  videoNum: {
+    color: '#FF9800',
+    fontWeight: '700',
+    fontSize: 13,
+    width: 18,
+    textAlign: 'center',
+  },
+  videoTitle: {
+    color: '#fff',
+    fontSize: 13,
+  },
+  videoTags: {
+    color: '#777',
+    fontSize: 11,
+    marginTop: 2,
+  },
+  videoIconBtn: {
+    padding: 4,
   },
   categoryPicker: {
     flexDirection: 'row',

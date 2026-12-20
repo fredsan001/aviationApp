@@ -143,13 +143,13 @@ export default function StudentVideos() {
       } else if (selectedCategory === '__unwatched__') {
         // Fetch all videos and filter out watched ones
         const allVideos = await apiService.getVideos();
-        const unwatchedVideos = allVideos.filter((v: Video) => !v.is_processing && v.is_published !== false && !watchedIds.has(v.id));
+        const unwatchedVideos = allVideos.filter((v: Video) => !v.is_processing && v.is_published !== false && !(v as any).is_lesson && !watchedIds.has(v.id));
         setVideos(unwatchedVideos);
       } else if (selectedCategory === '__ready__') {
         // Videos marked as ready for evaluation
         const allVideos = await apiService.getVideos();
         const readyVideos = allVideos.filter((v: Video) => {
-          if (v.is_processing || v.is_published === false) return false;
+          if (v.is_processing || v.is_published === false || (v as any).is_lesson) return false;
           const progress = progressData.get(v.id);
           return progress?.ready_for_evaluation === true;
         }).map((v: Video) => ({
@@ -160,7 +160,7 @@ export default function StudentVideos() {
       } else {
         const videosData = await apiService.getVideos(selectedCategory || undefined);
         const videosWithProgress = videosData
-          .filter((v: Video) => !v.is_processing && v.is_published !== false)
+          .filter((v: Video) => !v.is_processing && v.is_published !== false && !(v as any).is_lesson)
           .map((v: Video) => ({
             ...v,
             ready_for_evaluation: progressData.get(v.id)?.ready_for_evaluation || false

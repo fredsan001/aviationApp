@@ -8,6 +8,7 @@ import { apiService } from '../../src/utils/api';
 import { P, PathSection, LevelStep, levelSteps } from '../../src/utils/pathLevels';
 
 const STEP_ICON: Record<string, any> = {
+  intro: 'school-outline',
   vocab: 'book-outline',
   videos: 'play-circle-outline',
   practice: 'headset-outline',
@@ -61,6 +62,9 @@ export default function LevelScreen() {
   const runStep = (st: LevelStep) => {
     if (st.state === 'lock') return;
     switch (st.key) {
+      case 'intro':
+        if (level.intro_video) router.push({ pathname: '/student/lesson' as any, params: { id: level.intro_video.id } });
+        break;
       case 'vocab':
         router.push({ pathname: '/student/phrases', params: { sectionId: level.id, mode: 'learn' } });
         break;
@@ -78,6 +82,7 @@ export default function LevelScreen() {
   };
 
   const ctaLabel: Record<string, string> = {
+    intro: 'Ver la clase',
     vocab: (level.learned?.length || 0) > 0 ? 'Seguir con el vocabulario' : 'Empezar el vocabulario',
     videos: 'Ver los videos',
     practice: 'Seguir con la práctica',
