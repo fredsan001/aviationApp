@@ -9,7 +9,8 @@ import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
 import { P } from '../../src/utils/pathLevels';
-import ReadbackMap, { ReadbackMapData } from '../../src/components/ReadbackMap';
+import { ReadbackMapData } from '../../src/components/ReadbackMap';
+import ReadbackMap3D from '../../src/components/ReadbackMap3D';
 
 interface Option { text: string; correct: boolean; kind: string; title: string; reason: string }
 interface Card {
@@ -436,7 +437,7 @@ export default function ReadbackScreen() {
         )}
 
         <View style={{ marginTop: 8 }}>
-          <ReadbackMap map={card.map} icao={card.airport.icao} progress={progress} height={mapH} />
+          <ReadbackMap3D map={card.map} icao={card.airport.icao} cardId={`${runStart}-${idx}-${card.id}`} progress={progress} height={mapH} />
         </View>
 
         {!answering ? (
