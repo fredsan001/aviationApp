@@ -3,6 +3,7 @@
 Final comprehensive test for AeroEnglish Backend APIs
 """
 
+import os
 import requests
 import json
 
@@ -40,7 +41,7 @@ def main():
     
     tests = [
         # Admin endpoints
-        ('POST', '/admin/login', {'password': 'aero2024admin'}, None, "Admin login (valid)"),
+        ('POST', '/admin/login', {'password': os.environ.get('ADMIN_PASSWORD', '')}, None, "Admin login (valid)"),
         ('POST', '/admin/login', {'password': 'wrong'}, None, "Admin login (invalid)"),
         
         # Access codes

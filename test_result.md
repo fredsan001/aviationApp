@@ -115,7 +115,7 @@ backend:
     status_history:
       - working: true
         agent: "main"
-        comment: "Admin login endpoint working with password 'aero2024admin'"
+        comment: "Admin login endpoint working with the ADMIN_PASSWORD from the environment"
 
   - task: "Access Codes CRUD API"
     implemented: true

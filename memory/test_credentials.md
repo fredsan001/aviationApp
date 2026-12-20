@@ -2,7 +2,7 @@
 
 ## Admin
 - Login: Admin password on the landing screen ("Acceso Administrador")
-- Password: `aero2024admin`
+- Password: value of ADMIN_PASSWORD in backend/.env (never write it in the repo: it is public)
 
 ## Student
 - Login: Access code on the landing screen

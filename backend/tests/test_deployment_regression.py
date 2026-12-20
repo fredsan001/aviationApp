@@ -2,7 +2,7 @@
 Regression tests for AeroEnglish deployment-readiness fixes (Iteration 3):
 1. Strict ADMIN_PASSWORD env var (no default fallback) - backend must not crash
 2. New GET /health and GET /api/health endpoints
-3. Admin login regression with password from env (aero2024admin)
+3. Admin login regression with password from env (ADMIN_PASSWORD)
 4. Demo access code AEROREVIEW bypass regression
 5. Smoke test core endpoints (categories, videos)
 """
@@ -11,7 +11,7 @@ import pytest
 import requests
 
 BASE_URL = os.environ.get("EXPO_BACKEND_URL", "https://skycomm-app.preview.emergentagent.com").rstrip("/")
-ADMIN_PASSWORD = "aero2024admin"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 DEMO_CODE = "AEROREVIEW"
 
 

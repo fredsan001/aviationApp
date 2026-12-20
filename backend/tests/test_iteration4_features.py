@@ -14,7 +14,7 @@ BASE_URL = os.environ.get(
     "EXPO_BACKEND_URL", "https://skycomm-app.preview.emergentagent.com"
 ).rstrip("/")
 
-ADMIN_PASSWORD = "aero2024admin"
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 DEMO_CODE = "AEROREVIEW"
 REGULAR_CODE = "TESTSTU1"
 

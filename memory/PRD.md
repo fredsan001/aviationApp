@@ -70,7 +70,7 @@ App móvil Expo/React Native para aprender inglés aeronáutico y comunicaciones
 - P3: refactor server.py y practice.tsx (archivos gigantes).
 
 ## Credenciales de prueba
-Ver `/app/memory/test_credentials.md` (admin: aero2024admin; estudiante: TESTSTU1).
+Ver `/app/memory/test_credentials.md` (admin: variable ADMIN_PASSWORD del backend; estudiante: TESTSTU1).
 
 ## Iteración 11 (Radio Realism v2 — recalibrado con audio real)
 - Usuario reportó que la voz aún no sonaba real. Se analizaron los 5 videos ATC reales de la DB (script `/app/backend/analyze_audio.py`): energía pico en 300–800 Hz, rolloff fuerte >2.5 kHz, voz ~-11 dBFS, crest ~14 dB, estática ~19 dB bajo la voz.
