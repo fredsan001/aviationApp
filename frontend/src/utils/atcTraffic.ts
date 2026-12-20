@@ -115,6 +115,42 @@ export function arrivalState(a: Agent, plan: any): string {
   return `inbound, ${nm} NM from the runway - runway still free for now`;
 }
 
+/**
+ * Can the student (a departure waiting at / taxiing to the hold line) be cleared onto the runway right now?
+ * Same rules the AI departures follow: nobody ahead in the departure queue, no departure still on the runway,
+ * no arrival within APPROACH_BUFFER_M of the final fix or landing. `why` is the controller's reason in English.
+ */
+export function runwayForStudent(agents: Agent[], plan: any, studentS: number | null): { available: boolean; why: string } {
+  const liftS = plan.d.dep[Math.min(2, plan.d.dep.length - 1)] ?? 0;
+  const ahead = agents.find((a) => a.stage === 'hold' || (a.stage === 'out' && studentS !== null && a.s > studentS));
+  if (ahead) return { available: false, why: `number two, traffic ${ahead.type} holding short ahead of you departing first` };
+  const rolling = agents.find((a) => a.stage === 'dep' && a.s < liftS);
+  if (rolling) return { available: false, why: `traffic ${rolling.type} departing` };
+  let best: { a: Agent; rem: number } | null = null;
+  for (const a of agents) if (a.stage === 'arr') {
+    const P = planOf(plan, a);
+    if (a.s >= P.d.arr[P.final] - APPROACH_BUFFER_M) {
+      const rem = P.d.arr[P.td] - a.s;
+      if (!best || rem < best.rem) best = { a, rem };
+    }
+  }
+  if (best) {
+    const leg = legOf(best.a, plan);
+    const nm = Math.max(0, best.rem / 1852);
+    const where = best.rem <= 0 ? 'landing' : leg === 'final' ? `on ${nm < 1.5 ? 'short' : `${Math.round(nm)} mile`} final` : `on ${leg}`;
+    return { available: false, why: `traffic ${best.a.type} ${where}` };
+  }
+  return { available: true, why: '' };
+}
+
+/** Right before an AI aircraft's takeoff clearance is said: is the runway still free for it? */
+export function runwayFreeForAI(agents: Agent[], plan: any, id: string, studentRwy: boolean): boolean {
+  if (studentRwy) return false;
+  const liftS = plan.d.dep[Math.min(2, plan.d.dep.length - 1)] ?? 0;
+  return !agents.some((a) => a.id !== id && (
+    (a.stage === 'arr' && a.s >= planOf(plan, a).d.arr[planOf(plan, a).final] - APPROACH_BUFFER_M) || (a.stage === 'dep' && a.s < liftS)));
+}
+
 /** True when a new departure may appear at the ramp (no inbound aircraft on the shared segment, nobody at the ramp). */
 export function rampFree(agents: Agent[], plan: any) {
   const waitS = plan.d.in[plan.wait];
@@ -132,7 +168,7 @@ export function newAgent(plan: any, kind: 'dep' | 'arr' | 'ovf', ac: any, s = 0,
 }
 
 /** Advance every aircraft by dt simulated seconds. studentS = student's distance along the taxi-out lane (or null). */
-export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, studentS: number | null) {
+export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, studentS: number | null, studentRwy = false) {
   const events: TrafficEvent[] = [];
   const outEnd = plan.d.out[plan.d.out.length - 1];
   const conflictS = plan.d.out[plan.conflict];
@@ -141,7 +177,8 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
   const liftS = plan.d.dep[Math.min(2, plan.d.dep.length - 1)] ?? 0;
   // (an arrival counts from ~2 km before the final fix: a departure needs time to roll and clear before it lands)
   // Also busy when another aircraft was already cleared at the hold line and is about to roll (checked per aircraft below)
-  const runwayBusyFor = (id: string) => agents.some((a) => a.id !== id && (
+  // The student cleared for takeoff (until airborne) occupies the runway too
+  const runwayBusyFor = (id: string) => studentRwy || agents.some((a) => a.id !== id && (
     (a.stage === 'arr' && a.s >= planOf(plan, a).d.arr[planOf(plan, a).final] - APPROACH_BUFFER_M) || (a.stage === 'dep' && a.s < liftS) ||
     (a.stage === 'hold' && a.fired.includes('hold:h'))));
   const laneBusy = agents.some((a) => a.stage === 'out' && a.s < conflictS + GAP_M) || (studentS !== null && studentS < conflictS + GAP_M);
@@ -208,8 +245,14 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
           say(a, 'hold:wait', 'twr_hold', holdEv.fac);
         }
       }
-      if (a.awaitCall && now > (a.callAt ?? now) + 25000) a.awaitCall = false;   // safety: never stay stuck waiting for a call
-      if (a.fired.includes('hold:h') && now >= a.holdUntil && rwyClear && !a.awaitCall) { a.stage = 'dep'; a.s = 0; }
+      // Safety: the clearance never got on the air (frequency busy too long) -> withdraw it and ask again later,
+      // never roll on a clearance nobody heard
+      if (a.awaitCall && now > (a.callAt ?? now) + 40000) { a.awaitCall = false; a.fired = a.fired.filter((f) => f !== 'hold:h'); }
+      // Once the clearance was heard the aircraft rolls (it was checked against the traffic right before it was said);
+      // it only waits if somebody is physically on the runway
+      const occupied = studentRwy || agents.some((o) => o.id !== a.id && ((o.stage === 'dep' && o.s < liftS)
+        || (o.stage === 'arr' && o.s >= planOf(plan, o).d.arr[planOf(plan, o).final])));
+      if (a.fired.includes('hold:h') && now >= a.holdUntil && !occupied && !a.awaitCall) { a.stage = 'dep'; a.s = 0; }
     } else if (a.stage === 'in') {
       let limit = a.s <= waitS && laneBusy ? waitS : cd[cd.length - 1];
       // Queue behind the aircraft ahead on the taxi-in route

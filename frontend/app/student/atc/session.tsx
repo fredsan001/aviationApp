@@ -8,7 +8,7 @@ import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
-import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, arrivalClear, legOf, planOf, rampFree as rampIsFree, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
+import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, arrivalClear, legOf, planOf, rampFree as rampIsFree, runwayForStudent, runwayFreeForAI, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -89,6 +89,11 @@ export default function Session() {
   };
   const freqRef = useRef(comActive); freqRef.current = comActive;
   const pausedRef = useRef(false);
+  // Departure runway sequencing shared by the student and the AI traffic
+  const studentRwyRef = useRef(false);      // student cleared for takeoff and not yet airborne: the runway is theirs
+  const studentClearedRef = useRef(false);  // a takeoff clearance for the student has been said on the radio
+  const pendingClearRef = useRef(false);    // Tower told the student to hold short: it calls back when the runway is free
+  const heldRef = useRef(false);
   // Nobody is keying the frequency (checked again after every network wait, so two transmissions never overlap)
   const radioFree = () => {
     const b = busyRef.current;
@@ -285,6 +290,17 @@ export default function Session() {
     // (the simulation runs at 3x, so ~12 s later "midfield" would be heard while it is already on final)
     const stale = () => !ev.hold && ev.idx !== undefined && ev.at !== undefined && Date.now() - ev.at > (ev.idx === 0 ? 30000 : 12000);
     if (stale()) return;
+    // A takeoff clearance is withdrawn (and asked again later) when it cannot be said while the runway is still free
+    const withdraw = () => {
+      agentsRef.current = agentsRef.current.map((a) => (a.id === ev.agent.id
+        ? { ...a, awaitCall: false, fired: a.fired.filter((f) => f !== 'hold:h') } : a));
+    };
+    const rwyOk = () => !planRef.current || runwayFreeForAI(agentsRef.current, planRef.current, ev.agent.id, studentRwyRef.current);
+    if (ev.hold) {
+      const cur = agentsRef.current.find((a) => a.id === ev.agent.id);
+      if (!cur || cur.stage !== 'hold' || !cur.awaitCall) return;   // already withdrawn / superseded
+      if (!rwyOk()) { withdraw(); return; }
+    }
     commGrace.current = Math.max(commGrace.current, Date.now() + 5000);
     // Not tuned to that controller: the student simply cannot hear it (as in real life)
     if (!freq || !sameFreq(freqRef.current, freq)) { release(); return; }
@@ -293,7 +309,7 @@ export default function Session() {
     // Tuned but the frequency is in use: wait for a gap like a real pilot/controller instead of dropping the call
     if (pendingReply.current || sendingRef.current || recRef.current || (b && b.until > Date.now())) {
       if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
-      else release();
+      else if (ev.hold) withdraw(); else release();
       return;
     }
     const token = freqToken.current;
@@ -309,8 +325,13 @@ export default function Session() {
       if (stale()) return;
       if (pausedRef.current || sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) {
         if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
-        else release();
+        else if (ev.hold) withdraw(); else release();
         return;
+      }
+      if (ev.hold) {
+        const cur = agentsRef.current.find((a) => a.id === ev.agent.id);
+        if (!cur || cur.stage !== 'hold' || !cur.awaitCall) return;
+        if (!rwyOk()) { withdraw(); return; }
       }
       playClip(r.audio_base64);
       markBusy(r.duration_ms, r.lines.map((l: any) => l.text).join('  ·  '), 'traffic');
@@ -380,7 +401,7 @@ export default function Session() {
       }
       // A student still parked at the ramp does not block the taxiway (only once moving)
       const sS = studentSRef.current !== null && studentSRef.current < 5 ? null : studentSRef.current;
-      const r = stepAgents(agentsRef.current, plan, BASE_SPEED * (commActive() ? 1 : timeScale), now, sS);
+      const r = stepAgents(agentsRef.current, plan, BASE_SPEED * (commActive() ? 1 : timeScale), now, sS, studentRwyRef.current);
       agentsRef.current = r.agents;
       r.events.forEach((e) => onTrafficEvent(e));
       setTrafficAc(r.agents);
@@ -393,6 +414,13 @@ export default function Session() {
     const nOut = planRef.current?.out?.length;
     const onLane = !!sc && !!nOut && (/departure/.test(sc.id || '') || sc.ctaf) && tSec <= (cumRef.current[nOut - 1] ?? 0);
     studentSRef.current = onLane ? distAt(sc.geo_route, cumRef.current, tSec) : null;
+    heldRef.current = held;
+    // Student departure: once cleared for takeoff the runway is theirs until airborne (AI traffic waits)
+    const depScn = !!sc && !sc.ctaf && /departure/.test(sc.id || '');
+    const own = depScn ? routeAt(sc.geo_route || [], cumRef.current, tSec) : null;
+    const airborne = !!own && own.alt > (sc?.airport?.field_elev_ft || 0) + 100;
+    const tkoDone = objectives.some((o) => o.id === 'takeoff' && o.status === 'done');
+    studentRwyRef.current = depScn && !airborne && (studentClearedRef.current || tkoDone);
   }
 
 
@@ -450,6 +478,40 @@ export default function Session() {
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sc, level, paused, sessionId, expectedFacility, expectedFreq]);
+
+  // ---------- Tower calls the student back with the takeoff clearance once the runway is really free
+  useEffect(() => {
+    if (!sc || sc.ctaf || paused || !sessionId || !/departure/.test(sc.id || '')) return;
+    let freeSince = 0;
+    let asking = false;
+    const id = setInterval(async () => {
+      if (!pendingClearRef.current || asking || doneRef.current) { freeSince = 0; return; }
+      const plan = planRef.current;
+      const rw = plan ? runwayForStudent(agentsRef.current, plan, studentSRef.current) : { available: true, why: '' };
+      // At the hold line (nobody ahead) and the runway free for a few seconds
+      if (!rw.available || !heldRef.current || !/tower/i.test(expectedFacility)) { freeSince = 0; return; }
+      if (!freeSince) freeSince = Date.now();
+      if (Date.now() - freeSince < 4000) return;
+      if (!radioFree() || pendingReply.current || typingRef.current || !sameFreq(freqRef.current, expectedFreq)) return;
+      asking = true;
+      const tok = freqToken.current;
+      try {
+        const r = await apiService.atcTrainerClearance(sessionId!);
+        if (!r?.atc) { pendingClearRef.current = false; return; }
+        const rw2 = planRef.current ? runwayForStudent(agentsRef.current, planRef.current, studentSRef.current) : { available: true };
+        if (tok !== freqToken.current || !rw2.available || !radioFree()) return;   // try again on a later tick
+        await apiService.atcTrainerClearanceSaid(sessionId!, r.atc).catch(() => {});
+        pendingClearRef.current = false;
+        studentClearedRef.current = true; studentRwyRef.current = true;
+        playClip(r.audio_base64);
+        markBusy(r.duration_ms, r.atc, 'atc');
+        expectReply(r.atc);
+        setTranscript((t) => [...t, { role: 'atc', text: r.atc, facility: r.facility }]);
+      } catch { /* try again later */ } finally { asking = false; }
+    }, 1000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sc, paused, sessionId, expectedFacility, expectedFreq]);
 
   // ---------- ATC calls again when the pilot does not answer
   useEffect(() => {
@@ -516,7 +578,9 @@ export default function Session() {
       if (a.stage === 'arr') state = plan?.d?.arr ? arrivalState(a, plan) : 'inbound in the traffic pattern';
       else if (a.stage === 'loop') state = 'in the traffic pattern';
       else if (a.stage === 'dep') state = a.s < liftS ? 'rolling for takeoff on the runway' : 'departing, already airborne';
-      else if (a.stage === 'hold') state = 'holding short of the runway';
+      else if (a.stage === 'hold') state = studentSRef.current !== null
+        ? 'holding short of the runway AHEAD of the pilot: number one for departure, the pilot is number two - RUNWAY NOT AVAILABLE for the pilot until it has departed'
+        : 'holding short of the runway';
       else if (a.stage === 'out') state = 'taxiing out to the runway';
       else if (a.stage === 'in') state = 'taxiing in from the runway';
       else if (a.stage === 'ovf') state = 'overflying the area';
@@ -543,7 +607,12 @@ export default function Session() {
     awaitRef.current = null;
     try {
       const g = routeAt(sc.geo_route || [], cumRef.current, tSec);
-      const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label, traffic: trafficSummary() });
+      const depScn = !sc.ctaf && /departure/.test(sc.id || '');
+      const runway = depScn && planRef.current && !studentRwyRef.current && level !== 'none'
+        ? runwayForStudent(agentsRef.current, planRef.current, studentSRef.current) : undefined;
+      const r = await apiService.atcTrainerTransmit(sessionId!, { message: text.trim(), frequency: comActive, is_text: isText, position: g.label, traffic: trafficSummary(), runway });
+      if (typeof r.pending_clearance === 'boolean') pendingClearRef.current = r.pending_clearance;
+      if (r.atc && /cleared for take ?off/i.test(r.atc)) { studentClearedRef.current = true; pendingClearRef.current = false; }
       const s = await apiService.atcTrainerGetSession(sessionId!);
       const held = r.standby && r.atc ? r.atc : null;
       setTranscript((s.transcript || []).filter((m: any) => !(held && m.role === 'atc' && m.text === held)));
@@ -757,10 +826,10 @@ export default function Session() {
             initialZoom={sc.initial_zoom ?? 12}
             closeChart={closeChart}
           />
-          <TouchableOpacity testID="atc-speed-btn" style={[styles.speedBtn, timeScale > 1 && styles.speedBtnOn]} onPress={() => setTimeScale((t) => SPEEDS[(SPEEDS.indexOf(t) + 1) % SPEEDS.length])}
+          <TouchableOpacity testID="atc-speed-btn" style={[styles.speedBtn, timeScale > 1 && !commForced && styles.speedBtnOn]} onPress={() => setTimeScale((t) => SPEEDS[(SPEEDS.indexOf(t) + 1) % SPEEDS.length])}
             accessibilityLabel={`Velocidad ${timeScale}x`}>
             <Ionicons name="speedometer" size={16} color="#fff" />
-            <Text style={styles.speedText}>{timeScale}x</Text>
+            <Text style={styles.speedText}>{commForced ? 1 : timeScale}x{commForced ? ' 📻' : ''}</Text>
           </TouchableOpacity>
           <View style={styles.flightStrip}>
             <Text style={styles.stripAirport}>{sc.airport?.icao}</Text>
