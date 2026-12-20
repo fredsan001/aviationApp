@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks, Request
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Form, BackgroundTasks, Request, Depends
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -461,19 +461,87 @@ async def root():
 # ------------ Admin Auth (Simple) ------------
 
 ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]  # Required from environment - no default fallback
+# Optional second password for App Review / demos: sees the admin panel with demo data only,
+# can create demo student codes, cannot change content or see real students.
+REVIEW_ADMIN_PASSWORD = (os.environ.get("REVIEW_ADMIN_PASSWORD") or "").strip()
+ADMIN_TOKEN_TTL = 30 * 24 * 3600
+_login_failures: dict = {}  # ip -> [timestamps] (simple brute-force brake)
+
+import hmac as _hmac
+import hashlib as _hashlib
+
+def _token_sig(role: str, exp: int) -> str:
+    # Signed with the admin password: changing the password signs everyone out.
+    return _hmac.new(ADMIN_PASSWORD.encode(), f"admin-token|{role}|{exp}".encode(), _hashlib.sha256).hexdigest()
+
+def make_admin_token(role: str) -> str:
+    exp = int(time.time()) + ADMIN_TOKEN_TTL
+    return f"{role}.{exp}.{_token_sig(role, exp)}"
+
+def admin_role_from_request(request: Request) -> Optional[str]:
+    token = request.headers.get("x-admin-token") or ""
+    parts = token.split(".")
+    if len(parts) != 3 or parts[0] not in ("admin", "review") or not parts[1].isdigit():
+        return None
+    role, exp = parts[0], int(parts[1])
+    if exp < time.time() or not _hmac.compare_digest(parts[2], _token_sig(role, exp)):
+        return None
+    if role == "review" and not REVIEW_ADMIN_PASSWORD:
+        return None
+    return role
+
+async def require_admin(request: Request) -> str:
+    """Any admin session (full admin or the read-only review account)."""
+    role = admin_role_from_request(request)
+    if not role:
+        raise HTTPException(status_code=401, detail="ADMIN_AUTH: Tu sesión de administrador venció. Vuelve a entrar.")
+    return role
+
+async def require_full_admin(request: Request) -> str:
+    role = await require_admin(request)
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="REVIEW_READONLY: La cuenta de revisión es de solo lectura: no puede cambiar el contenido.")
+    return role
 
 class AdminLogin(BaseModel):
     password: str
 
 @api_router.post("/admin/login")
-async def admin_login(login: AdminLogin):
-    if login.password == ADMIN_PASSWORD:
-        return {"success": True, "message": "Admin authenticated"}
-    raise HTTPException(status_code=401, detail="Invalid admin password")
+async def admin_login(login: AdminLogin, request: Request):
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "") or "?").split(",")[0].strip()
+    now = time.time()
+    recent = [t for t in _login_failures.get(ip, []) if now - t < 900]
+    if len(recent) >= 10:
+        raise HTTPException(status_code=429, detail="Demasiados intentos. Espera 15 minutos e inténtalo de nuevo.")
+    pw = login.password or ""
+    role = None
+    if _hmac.compare_digest(pw.encode(), ADMIN_PASSWORD.encode()):
+        role = "admin"
+    elif REVIEW_ADMIN_PASSWORD and _hmac.compare_digest(pw.encode(), REVIEW_ADMIN_PASSWORD.encode()):
+        role = "review"
+    if role:
+        _login_failures.pop(ip, None)
+        return {"success": True, "message": "Admin authenticated", "role": role, "token": make_admin_token(role)}
+    _login_failures[ip] = recent + [now]
+    raise HTTPException(status_code=401, detail="Contraseña de administrador incorrecta")
+
+@api_router.get("/admin/session")
+async def admin_session(role: str = Depends(require_admin)):
+    return {"role": role}
+
+async def _demo_codes() -> List[str]:
+    return [c["code"] for c in await db.access_codes.find({"is_demo": True}, {"code": 1}).to_list(500)]
+
+async def _guard_code(role: str, code_id: str):
+    """The review account only touches demo codes; real students are invisible to it."""
+    if role == "review":
+        doc = await db.access_codes.find_one({"id": code_id}, {"is_demo": 1})
+        if not doc or not doc.get("is_demo"):
+            raise HTTPException(status_code=404, detail="Access code not found")
 
 # ------------ Categories ------------
 
-@api_router.post("/categories", response_model=Category)
+@api_router.post("/categories", dependencies=[Depends(require_full_admin)], response_model=Category)
 async def create_category(category: CategoryCreate):
     category_obj = Category(**category.dict())
     await db.categories.insert_one(category_obj.dict())
@@ -495,7 +563,7 @@ class CategoryOrderUpdate(BaseModel):
     categories: List[dict]  # List of {id, order}
 
 # IMPORTANT: This route MUST be defined BEFORE the dynamic /{category_id} route
-@api_router.put("/categories/order")
+@api_router.put("/categories/order", dependencies=[Depends(require_full_admin)])
 async def update_category_order(data: CategoryOrderUpdate):
     """Update the order of all categories"""
     for cat in data.categories:
@@ -505,14 +573,14 @@ async def update_category_order(data: CategoryOrderUpdate):
         )
     return {"message": "Category order updated"}
 
-@api_router.delete("/categories/{category_id}")
+@api_router.delete("/categories/{category_id}", dependencies=[Depends(require_full_admin)])
 async def delete_category(category_id: str):
     result = await db.categories.delete_one({"id": category_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Category not found")
     return {"message": "Category deleted"}
 
-@api_router.put("/categories/{category_id}")
+@api_router.put("/categories/{category_id}", dependencies=[Depends(require_full_admin)])
 async def update_category(category_id: str, data: dict):
     """Update a category's name and description"""
     update_data = {}
@@ -537,7 +605,7 @@ async def update_category(category_id: str, data: dict):
 
 # ------------ Videos ------------
 
-@api_router.post("/videos")
+@api_router.post("/videos", dependencies=[Depends(require_full_admin)])
 async def create_video(
     background_tasks: BackgroundTasks,
     title: str = Form(...),
@@ -727,7 +795,7 @@ async def get_video(video_id: str):
         raise HTTPException(status_code=404, detail="Video not found")
     return serialize_doc(video)
 
-@api_router.put("/videos/{video_id}")
+@api_router.put("/videos/{video_id}", dependencies=[Depends(require_full_admin)])
 async def update_video(video_id: str, update: VideoUpdate):
     update_data = {k: v for k, v in update.dict().items() if v is not None}
     if not update_data:
@@ -740,7 +808,7 @@ async def update_video(video_id: str, update: VideoUpdate):
     video = await db.videos.find_one({"id": video_id})
     return serialize_doc(video)
 
-@api_router.delete("/videos/{video_id}")
+@api_router.delete("/videos/{video_id}", dependencies=[Depends(require_full_admin)])
 async def delete_video(video_id: str):
     video = await db.videos.find_one({"id": video_id})
     if not video:
@@ -754,7 +822,7 @@ async def delete_video(video_id: str):
     await db.videos.delete_one({"id": video_id})
     return {"message": "Video deleted"}
 
-@api_router.put("/videos/{video_id}/toggle-publish")
+@api_router.put("/videos/{video_id}/toggle-publish", dependencies=[Depends(require_full_admin)])
 async def toggle_video_publish(video_id: str):
     """Admin: hide/publish a video for students. Publishing stamps published_at (used for 'new' badge)."""
     video = await db.videos.find_one({"id": video_id})
@@ -879,7 +947,7 @@ async def stream_video(video_id: str, request: Request):
 
 # ------------ Subtitles (Manual) ------------
 
-@api_router.post("/videos/{video_id}/subtitles")
+@api_router.post("/videos/{video_id}/subtitles", dependencies=[Depends(require_full_admin)])
 async def add_subtitle(video_id: str, subtitle: SubtitleCreate):
     video = await db.videos.find_one({"id": video_id})
     if not video:
@@ -1018,7 +1086,7 @@ Keep the same numbering format. Only provide the translations, no explanations.
         logger.error(f"Translation error: {e}")
         raise HTTPException(status_code=500, detail=f"Translation failed: {str(e)}")
 
-@api_router.put("/videos/{video_id}/subtitles/{subtitle_id}")
+@api_router.put("/videos/{video_id}/subtitles/{subtitle_id}", dependencies=[Depends(require_full_admin)])
 async def update_subtitle(video_id: str, subtitle_id: str, subtitle: SubtitleCreate):
     result = await db.videos.update_one(
         {"id": video_id, "subtitles.id": subtitle_id},
@@ -1032,7 +1100,7 @@ async def update_subtitle(video_id: str, subtitle_id: str, subtitle: SubtitleCre
         raise HTTPException(status_code=404, detail="Subtitle not found")
     return {"message": "Subtitle updated"}
 
-@api_router.delete("/videos/{video_id}/subtitles/{subtitle_id}")
+@api_router.delete("/videos/{video_id}/subtitles/{subtitle_id}", dependencies=[Depends(require_full_admin)])
 async def delete_subtitle(video_id: str, subtitle_id: str):
     result = await db.videos.update_one(
         {"id": video_id},
@@ -1042,7 +1110,7 @@ async def delete_subtitle(video_id: str, subtitle_id: str):
         raise HTTPException(status_code=404, detail="Video not found")
     return {"message": "Subtitle deleted"}
 
-@api_router.post("/videos/{video_id}/retranscribe")
+@api_router.post("/videos/{video_id}/retranscribe", dependencies=[Depends(require_full_admin)])
 async def retranscribe_video(video_id: str, background_tasks: BackgroundTasks):
     """Retry transcription for a video"""
     video = await db.videos.find_one({"id": video_id})
@@ -1069,7 +1137,7 @@ async def retranscribe_video(video_id: str, background_tasks: BackgroundTasks):
 # ------------ Access Codes ------------
 
 @api_router.post("/access-codes", response_model=AccessCode)
-async def create_access_code(code_data: AccessCodeCreate):
+async def create_access_code(code_data: AccessCodeCreate, role: str = Depends(require_admin)):
     code = normalize_code(code_data.code)
     if code:
         if not ACCESS_CODE_RE.fullmatch(code):
@@ -1084,16 +1152,17 @@ async def create_access_code(code_data: AccessCodeCreate):
     access_code = AccessCode(
         code=code,
         client_name=code_data.client_name,
-        expires_at=code_data.expires_at
+        expires_at=code_data.expires_at,
+        is_demo=(role == "review"),  # codes made by the review account are demo codes
     )
     
     await db.access_codes.insert_one(access_code.dict())
     return access_code
 
 @api_router.get("/access-codes", response_model=List[AccessCode])
-async def get_access_codes():
-    # Use projection for listing fields only
-    codes = await db.access_codes.find().to_list(500)
+async def get_access_codes(role: str = Depends(require_admin)):
+    q = {"is_demo": True} if role == "review" else {}
+    codes = await db.access_codes.find(q).to_list(500)
     return [AccessCode(**code) for code in codes]
 
 @api_router.post("/access-codes/verify")
@@ -1226,8 +1295,9 @@ class CodeExpiryUpdate(BaseModel):
     days: Optional[int] = None
 
 @api_router.put("/access-codes/{code_id}/expiry")
-async def update_code_expiry(code_id: str, body: CodeExpiryUpdate):
+async def update_code_expiry(code_id: str, body: CodeExpiryUpdate, role: str = Depends(require_admin)):
     """Admin: set membership validity. days=N sets expires_at N days from now; days=None removes expiry."""
+    await _guard_code(role, code_id)
     expires_at = datetime.utcnow() + timedelta(days=body.days) if body.days else None
     result = await db.access_codes.update_one(
         {"id": code_id},
@@ -1238,8 +1308,9 @@ async def update_code_expiry(code_id: str, body: CodeExpiryUpdate):
     return {"expires_at": expires_at}
 
 @api_router.put("/access-codes/{code_id}/release-device")
-async def release_device(code_id: str):
+async def release_device(code_id: str, role: str = Depends(require_admin)):
     """Admin: Release the registered device for an access code"""
+    await _guard_code(role, code_id)
     result = await db.access_codes.update_one(
         {"id": code_id},
         {"$unset": {"registered_device_id": "", "device_registered_at": ""}}
@@ -1249,7 +1320,8 @@ async def release_device(code_id: str):
     return {"message": "Device released successfully"}
 
 @api_router.put("/access-codes/{code_id}/toggle")
-async def toggle_access_code(code_id: str):
+async def toggle_access_code(code_id: str, role: str = Depends(require_admin)):
+    await _guard_code(role, code_id)
     code = await db.access_codes.find_one({"id": code_id})
     if not code:
         raise HTTPException(status_code=404, detail="Access code not found")
@@ -1259,7 +1331,8 @@ async def toggle_access_code(code_id: str):
     return {"is_active": new_status}
 
 @api_router.delete("/access-codes/{code_id}")
-async def delete_access_code(code_id: str):
+async def delete_access_code(code_id: str, role: str = Depends(require_admin)):
+    await _guard_code(role, code_id)
     result = await db.access_codes.delete_one({"id": code_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Access code not found")
@@ -1398,8 +1471,9 @@ class StudentProfileUpdate(BaseModel):
     full_name: Optional[str] = None
 
 @api_router.get("/access-codes/{code_id}/details")
-async def get_access_code_details(code_id: str):
+async def get_access_code_details(code_id: str, role: str = Depends(require_admin)):
     """Get detailed info about an access code including device and login history"""
+    await _guard_code(role, code_id)
     code = await db.access_codes.find_one({"id": code_id})
     if not code:
         raise HTTPException(status_code=404, detail="Access code not found")
@@ -1425,8 +1499,9 @@ async def get_access_code_details(code_id: str):
     }
 
 @api_router.put("/access-codes/{code_id}/profile")
-async def update_student_profile(code_id: str, profile: StudentProfileUpdate):
+async def update_student_profile(code_id: str, profile: StudentProfileUpdate, role: str = Depends(require_admin)):
     """Update student profile info (email, phone, notes)"""
+    await _guard_code(role, code_id)
     update_data = {}
     if profile.email is not None:
         update_data["student_email"] = profile.email
@@ -1451,17 +1526,19 @@ async def update_student_profile(code_id: str, profile: StudentProfileUpdate):
     return {"message": "Profile updated successfully"}
 
 @api_router.get("/admin/login-history")
-async def get_all_login_history(limit: int = 100):
+async def get_all_login_history(limit: int = 100, role: str = Depends(require_admin)):
     """Get recent login history across all users"""
-    history = await db.login_history.find().sort("timestamp", -1).limit(limit).to_list(limit)
+    q = {"access_code": {"$in": await _demo_codes()}} if role == "review" else {}
+    history = await db.login_history.find(q).sort("timestamp", -1).limit(limit).to_list(limit)
     return serialize_doc(history)
 
 @api_router.get("/admin/failed-attempts")
-async def get_failed_attempts(limit: int = 50):
+async def get_failed_attempts(limit: int = 50, role: str = Depends(require_admin)):
     """Get recent failed login attempts"""
-    history = await db.login_history.find(
-        {"success": False}
-    ).sort("timestamp", -1).limit(limit).to_list(limit)
+    q = {"success": False}
+    if role == "review":
+        q["access_code"] = {"$in": await _demo_codes()}
+    history = await db.login_history.find(q).sort("timestamp", -1).limit(limit).to_list(limit)
     return serialize_doc(history)
 
 # ------------ User Progress ------------
@@ -2659,7 +2736,7 @@ async def get_app_settings():
         "intro_video_id": settings.get("intro_video_id")
     }
 
-@api_router.put("/settings")
+@api_router.put("/settings", dependencies=[Depends(require_full_admin)])
 async def update_app_settings(settings: AppSettings):
     """Update app settings (admin only)"""
     await db.app_settings.update_one(
@@ -2714,7 +2791,7 @@ async def get_learning_path():
     
     return result
 
-@api_router.put("/learning-path")
+@api_router.put("/learning-path", dependencies=[Depends(require_full_admin)])
 async def update_learning_path(data: LearningPathUpdate):
     """Update the entire learning path (admin only)"""
     # Clear existing path
@@ -2758,10 +2835,13 @@ async def get_learning_path_videos(access_code: str):
 # ============== Admin - Student Progress History ==============
 
 @api_router.get("/admin/students")
-async def get_all_students():
+async def get_all_students(role: str = Depends(require_admin)):
     """Get all students with their progress summary"""
     # Get all access codes (excluding admin codes)
-    codes = await db.access_codes.find({"is_active": True}).to_list(100)
+    q = {"is_active": True}
+    if role == "review":
+        q["is_demo"] = True
+    codes = await db.access_codes.find(q).to_list(100)
     
     # Filter out admin codes first
     student_codes = [code for code in codes if 'admin' not in code.get('code', '').lower()]
@@ -2812,8 +2892,10 @@ async def get_all_students():
     return students
 
 @api_router.get("/admin/students/{access_code}/progress")
-async def get_student_progress_detail(access_code: str):
+async def get_student_progress_detail(access_code: str, role: str = Depends(require_admin)):
     """Get detailed progress for a specific student"""
+    if role == "review" and access_code not in await _demo_codes():
+        raise HTTPException(status_code=404, detail="Student not found")
     # Get all progress entries
     progress_list = await db.user_progress.find({"access_code": access_code}).sort("last_watched_at", -1).to_list(1000)
     
@@ -2886,7 +2968,7 @@ class PathSectionUpdate(BaseModel):
     video_ids: Optional[List[str]] = None
     intro_video_id: Optional[str] = None  # "" clears it
 
-@api_router.post("/path-sections")
+@api_router.post("/path-sections", dependencies=[Depends(require_full_admin)])
 async def create_path_section(data: PathSectionCreate):
     section = {
         "id": str(uuid.uuid4()),
@@ -2908,11 +2990,11 @@ async def create_path_section(data: PathSectionCreate):
     return serialize_doc(section)
 
 @api_router.get("/path-sections")
-async def list_path_sections():
+async def list_path_sections(role: str = Depends(require_admin)):
     sections = await db.path_sections.find().sort("order", 1).to_list(100)
     return [serialize_doc(s) for s in sections]
 
-@api_router.put("/path-sections/{section_id}")
+@api_router.put("/path-sections/{section_id}", dependencies=[Depends(require_full_admin)])
 async def update_path_section(section_id: str, data: PathSectionUpdate):
     update = {k: v for k, v in data.dict().items() if v is not None}
     if "pass_score" in update:
@@ -2929,7 +3011,7 @@ async def update_path_section(section_id: str, data: PathSectionUpdate):
     section = await db.path_sections.find_one({"id": section_id})
     return serialize_doc(section)
 
-@api_router.delete("/path-sections/{section_id}")
+@api_router.delete("/path-sections/{section_id}", dependencies=[Depends(require_full_admin)])
 async def delete_path_section(section_id: str):
     result = await db.path_sections.delete_one({"id": section_id})
     if result.deleted_count == 0:
@@ -2963,7 +3045,7 @@ def _clean_phrase(p: dict) -> dict:
         "correct": correct if 0 <= correct < len(opts) else 0,
     }
 
-@api_router.post("/path-sections/{section_id}/generate-phrases")
+@api_router.post("/path-sections/{section_id}/generate-phrases", dependencies=[Depends(require_full_admin)])
 async def generate_section_phrases(section_id: str):
     """AI writes the key phrases of a level (with example exchange and a quiz question). Admin can edit them."""
     section = await db.path_sections.find_one({"id": section_id})
@@ -3111,7 +3193,7 @@ async def assess_pronunciation(section_id: str, access_code: str, phrase_id: str
         )
     return result
 
-@api_router.post("/path-sections/{section_id}/generate-questions")
+@api_router.post("/path-sections/{section_id}/generate-questions", dependencies=[Depends(require_full_admin)])
 async def generate_section_questions(section_id: str):
     """AI generates written evaluation questions from the section keywords. Admin can edit them afterwards."""
     section = await db.path_sections.find_one({"id": section_id})

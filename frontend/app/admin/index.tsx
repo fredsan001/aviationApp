@@ -14,6 +14,7 @@ import { useAppStore } from '../../src/store/appStore';
 
 export default function AdminDashboard() {
   const logout = useAppStore(state => state.logout);
+  const adminRole = useAppStore(state => state.adminRole);
 
   const menuItems = [
     {
@@ -101,6 +102,15 @@ export default function AdminDashboard() {
           <Text style={styles.subtitleText}>Manage your aviation training content</Text>
         </View>
 
+        {adminRole === 'review' && (
+          <View style={styles.reviewBanner}>
+            <Ionicons name="eye-outline" size={20} color="#FFC861" />
+            <Text style={styles.reviewText}>
+              Review account (read-only): you can browse every section and create demo student codes. Changes to content are disabled and real students are hidden.
+            </Text>
+          </View>
+        )}
+
         <View style={styles.menuGrid}>
           {menuItems.map((item, index) => (
             <TouchableOpacity
@@ -128,6 +138,15 @@ export default function AdminDashboard() {
 }
 
 const styles = StyleSheet.create({
+  reviewBanner: {
+    flexDirection: 'row',
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#3A2A06',
+    marginBottom: 16,
+  },
+  reviewText: { flex: 1, color: '#FFE2A8', fontSize: 13, lineHeight: 19 },
   container: {
     flex: 1,
     backgroundColor: '#121212',

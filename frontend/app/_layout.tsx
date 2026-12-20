@@ -3,6 +3,7 @@ import { Stack, router, usePathname, useRootNavigationState, Slot } from 'expo-r
 import { StatusBar } from 'expo-status-bar';
 import { View, StyleSheet, ActivityIndicator } from 'react-native';
 import { useAppStore } from '../src/store/appStore';
+import { setOnAdminAuthLost } from '../src/utils/api';
 
 export default function RootLayout() {
   const loadStoredData = useAppStore(state => state.loadStoredData);
@@ -17,6 +18,12 @@ export default function RootLayout() {
       setIsLoading(false);
     };
     init();
+    // Expired or invalid admin session: back to the login screen.
+    setOnAdminAuthLost(() => {
+      useAppStore.getState().logout();
+      router.replace('/');
+    });
+    return () => setOnAdminAuthLost(null);
   }, []);
 
   // Redirect to home if not authenticated and trying to access protected routes

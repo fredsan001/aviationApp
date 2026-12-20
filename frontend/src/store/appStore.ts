@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { setAdminToken } from '../utils/api';
 
 interface AppState {
   isAdmin: boolean;
+  adminRole: 'admin' | 'review' | null;
   accessCode: string | null;
   clientName: string | null;
   membershipDaysLeft: number | null;
-  setAdmin: (isAdmin: boolean) => void;
+  setAdmin: (isAdmin: boolean, token?: string | null, role?: 'admin' | 'review' | null) => void;
   setAccessCode: (code: string | null, clientName?: string, daysLeft?: number | null) => void;
   loadStoredData: () => Promise<void>;
   logout: () => void;
@@ -14,13 +16,22 @@ interface AppState {
 
 export const useAppStore = create<AppState>((set) => ({
   isAdmin: false,
+  adminRole: null,
   accessCode: null,
   clientName: null,
   membershipDaysLeft: null,
   
-  setAdmin: (isAdmin: boolean) => {
-    set({ isAdmin });
+  setAdmin: (isAdmin: boolean, token?: string | null, role?: 'admin' | 'review' | null) => {
+    const t = isAdmin ? token ?? null : null;
+    set({ isAdmin, adminRole: isAdmin ? role ?? 'admin' : null });
+    setAdminToken(t);
     AsyncStorage.setItem('isAdmin', isAdmin ? 'true' : 'false');
+    if (t) {
+      AsyncStorage.setItem('adminToken', t);
+      AsyncStorage.setItem('adminRole', role ?? 'admin');
+    } else {
+      AsyncStorage.multiRemove(['adminToken', 'adminRole']);
+    }
   },
   
   setAccessCode: (code: string | null, clientName?: string, daysLeft?: number | null) => {
@@ -38,13 +49,19 @@ export const useAppStore = create<AppState>((set) => ({
   
   loadStoredData: async () => {
     try {
-      const [isAdmin, accessCode, clientName] = await Promise.all([
+      const [isAdmin, accessCode, clientName, adminToken, adminRole] = await Promise.all([
         AsyncStorage.getItem('isAdmin'),
         AsyncStorage.getItem('accessCode'),
         AsyncStorage.getItem('clientName'),
+        AsyncStorage.getItem('adminToken'),
+        AsyncStorage.getItem('adminRole'),
       ]);
+      // An admin session from an older version has no token: it must log in again.
+      const admin = isAdmin === 'true' && !!adminToken;
+      setAdminToken(admin ? adminToken : null);
       set({
-        isAdmin: isAdmin === 'true',
+        isAdmin: admin,
+        adminRole: admin ? ((adminRole as 'admin' | 'review') || 'admin') : null,
         accessCode,
         clientName,
       });
@@ -54,7 +71,8 @@ export const useAppStore = create<AppState>((set) => ({
   },
   
   logout: () => {
-    set({ isAdmin: false, accessCode: null, clientName: null });
-    AsyncStorage.multiRemove(['isAdmin', 'accessCode', 'clientName']);
+    set({ isAdmin: false, adminRole: null, accessCode: null, clientName: null });
+    setAdminToken(null);
+    AsyncStorage.multiRemove(['isAdmin', 'accessCode', 'clientName', 'adminToken', 'adminRole']);
   },
 }));

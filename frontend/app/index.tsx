@@ -294,8 +294,8 @@ export default function HomeScreen() {
     
     setLoading(true);
     try {
-      await apiService.adminLogin(pwd.trim());
-      setAdmin(true);
+      const res = await apiService.adminLogin(pwd.trim());
+      setAdmin(true, res.token ?? null, res.role ?? 'admin');
       router.replace('/admin');
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Contraseña inválida');

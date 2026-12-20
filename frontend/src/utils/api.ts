@@ -11,9 +11,32 @@ const api = axios.create({
   },
 });
 
+// Admin session: the panel's calls carry a signed token from /admin/login.
+let adminToken: string | null = null;
+let onAdminAuthLost: (() => void) | null = null;
+export const setAdminToken = (token: string | null) => { adminToken = token; };
+export const setOnAdminAuthLost = (fn: (() => void) | null) => { onAdminAuthLost = fn; };
+
+api.interceptors.request.use((config) => {
+  if (adminToken) {
+    (config.headers as any)['X-Admin-Token'] = adminToken;
+  }
+  return config;
+});
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const detail = error?.response?.data?.detail;
+    if (error?.response?.status === 401 && typeof detail === 'string' && detail.startsWith('ADMIN_AUTH') && onAdminAuthLost) {
+      onAdminAuthLost();
+    }
+    return Promise.reject(error);
+  },
+);
+
 export const apiService = {
   // Admin Auth
-  adminLogin: async (password: string) => {
+  adminLogin: async (password: string): Promise<{ success: boolean; token?: string; role?: 'admin' | 'review' }> => {
     const response = await api.post('/admin/login', { password });
     return response.data;
   },
