@@ -391,7 +391,10 @@ export default function Session() {
       } else if (now >= nextSpawn && agentsRef.current.length < maxN && free.length) {
         const ss = studentSRef.current;
         // A student parked at the ramp doesn't stop departures: they leave from further along the ramp
-        const rampFree = rampIsFree(agentsRef.current, plan) && (ss === null || ss < 5 || ss > 90);
+        // ...but only while the student is still on the ATIS: once they are about to ask for taxi, a new aircraft
+        // appearing ahead of them would block their taxi route (they would have to wait for it)
+        const atisDone = objRef.current.some((o) => /atis/i.test(o.id) && o.status === 'done') || objRef.current.some((o) => o.id === 'taxi_request' && o.status !== 'pending');
+        const rampFree = rampIsFree(agentsRef.current, plan) && (ss === null || (ss < 5 && !atisDone) || ss > 90);
         const depStart = ss !== null && ss < 5 ? 100 : 0;
         // Arrival entry/flavour first: it needs to fit behind everything already inbound (different entries have different lengths)
         let arrFl: string = 'full';
@@ -469,6 +472,8 @@ export default function Session() {
       if (sendingRef.current || recRef.current || (b && b.until > Date.now())) return;
       const own = routeAt(sc.geo_route || [], cumRef.current, tSecRef.current);
       const field = sc.airport?.field_elev_ft || 0;
+      // Traffic advisories are for an airborne pilot: never while taxiing or holding short
+      if (own.alt < field + 300) return;
       const nm = (q: any) => Math.hypot((q.lat - own.lat) * 60, (q.lon - own.lon) * 60 * Math.cos((own.lat * Math.PI) / 180));
       const cand = trafficRef.current.map((a) => ({ a, q: a.pos }))
         .find(({ q }) => q.alt > field + 300 && nm(q) > 0.5 && nm(q) < 6);
@@ -535,12 +540,15 @@ export default function Session() {
       const trafficSpoke = lastTrafficEnd.current > w.since && Date.now() > lastTrafficEnd.current;
       if (!(trafficSpoke || Date.now() - w.since > NUDGE_AFTER_MS)) return;
       const level = w.level + 1;
-      awaitRef.current = level >= 2 ? null : { since: Date.now() + 60000, level, text: w.text };
+      const mine = level >= 2 ? null : { since: Date.now() + 60000, level, text: w.text };
+      awaitRef.current = mine;
       const tok = freqToken.current;
       try {
         const r = await apiService.atcTrainerNudge(sessionId!, level, w.text);
         if (tok !== freqToken.current || !sameFreq(freqRef.current, expectedFreq)) return;
-        if (!radioFree()) { awaitRef.current = w; return; }   // the pilot or another aircraft is transmitting: call again later
+        // the pilot or another aircraft is transmitting: call again later, unless the pilot has answered meanwhile
+        if (!radioFree()) { if (awaitRef.current === mine && !sendingRef.current && !recRef.current) awaitRef.current = w; return; }
+        if (awaitRef.current !== mine) return;   // the pilot answered while this was being prepared
         playClip(r.audio_base64);
         markBusy(r.duration_ms, r.atc, 'atc');
         if (awaitRef.current) awaitRef.current.since = Date.now() + (r.duration_ms || 2000);
@@ -593,7 +601,9 @@ export default function Session() {
       else if (a.stage === 'hold') state = studentSRef.current !== null
         ? 'holding short of the runway AHEAD of the pilot: number one for departure, the pilot is number two - RUNWAY NOT AVAILABLE for the pilot until it has departed'
         : 'holding short of the runway';
-      else if (a.stage === 'out') state = 'taxiing out to the runway';
+      else if (a.stage === 'out') state = studentSRef.current !== null && a.s > studentSRef.current
+        ? 'on the taxiway AHEAD of the pilot, taxiing to the same runway: the pilot must follow it (say "follow the <type> ahead" in the taxi clearance, or "hold position" until it moves)'
+        : 'taxiing out to the runway';
       else if (a.stage === 'in') state = 'taxiing in from the runway';
       else if (a.stage === 'ovf') state = 'overflying the area';
       return { cs: a.cs, type: a.type, state };
@@ -674,6 +684,7 @@ export default function Session() {
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         await recorder.prepareToRecordAsync();
         recorder.record();
+        awaitRef.current = null;   // the pilot is answering: no 'did you copy?'
         setRecording(true);
       } catch { Alert.alert('Micrófono', 'No se pudo iniciar la grabación.'); }
     } else {
