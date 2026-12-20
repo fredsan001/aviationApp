@@ -55,7 +55,7 @@ def voice_for_facility(facility: str) -> str:
         return VOICES["ground"]
     if "atis" in f or "asos" in f or "awos" in f:
         return VOICES["atis"]
-    if "approach" in f or "departure" in f:
+    if "approach" in f or "departure" in f or "clearance" in f or "delivery" in f:
         return VOICES["approach"]
     return VOICES["tower"]
 

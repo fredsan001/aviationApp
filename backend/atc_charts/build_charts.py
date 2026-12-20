@@ -3,7 +3,8 @@
 Stitches FAA VFR Sectional / Terminal (TAC) tiles (and aerial imagery for airports
 without an FAA airport diagram) into single Web-Mercator images, renders FAA d-TPP
 PDFs, and writes exact geo bounds to charts.json.  Re-run on a new FAA cycle:
-    python build_charts.py 2612
+    python build_charts.py 2612            # every airport
+    python build_charts.py 2612 KCMH KCVG  # only these (the others keep their entry in charts.json)
 """
 import io
 import json
@@ -20,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ARCGIS = "https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services"
 IMAGERY = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"
 CYCLE = sys.argv[1] if len(sys.argv) > 1 else "2612"
+ONLY = [a.upper() for a in sys.argv[2:]]
 
 AIRPORTS = {
     "KVNY": {"lat": 34.2098, "lon": -118.4898, "tac": True, "sat": False,
@@ -28,6 +30,10 @@ AIRPORTS = {
              "pdfs": {"kosu_ad": "05387AD", "kosu_rnav27l": "05387R27L"}},
     "KVTA": {"lat": 40.0247, "lon": -82.4618, "tac": False, "sat": True,
              "pdfs": {"kvta_rnav27": "05536R27"}},
+    "KCMH": {"lat": 39.9980, "lon": -82.8919, "tac": False, "sat": True, "sat_span": (0.030, 0.012),
+             "pdfs": {"kcmh_ad": ("00094AD", 270), "kcmh_ils28l": "00094IL28L"}},  # AD printed with north to the left
+    "KCVG": {"lat": 39.0488, "lon": -84.6678, "tac": True, "sat": True, "sat_span": (0.032, 0.022),
+             "pdfs": {"kcvg_ad": "00655AD", "kcvg_ils36c": "00655IL36C"}},
 }
 
 
@@ -77,18 +83,24 @@ def stitch(base, z, lat, lon, dlon, dlat, out, quality=82):
     return bounds, filled
 
 
-def render_pdf(code, out):
+def render_pdf(code, out, rotate=0):
     path = f"/tmp/{code}.pdf"
     with open(path, "wb") as f:
         f.write(fetch(f"https://aeronav.faa.gov/d-tpp/{CYCLE}/{code}.PDF"))
     pix = pymupdf.open(path)[0].get_pixmap(matrix=pymupdf.Matrix(6.6, 6.6))
     pix.save(os.path.join(HERE, out))
-    print(out, pix.width, pix.height)
+    if rotate:  # e.g. 270 = turn 90 degrees clockwise so north is up (needed to overlay it on the map)
+        from PIL import Image
+        Image.open(os.path.join(HERE, out)).rotate(rotate, expand=True).save(os.path.join(HERE, out))
+    print(out, pix.width, pix.height, f"rotated {rotate}" if rotate else "")
 
 
 def main():
-    meta = {}
+    path = os.path.join(HERE, "charts.json")
+    meta = json.load(open(path)) if ONLY and os.path.exists(path) else {}
     for icao, a in AIRPORTS.items():
+        if ONLY and icao not in ONLY:
+            continue
         k = icao.lower()
         m = {}
         m["sec_wide"], _ = stitch(f"{ARCGIS}/VFR_Sectional/MapServer", 10, a["lat"], a["lon"], 1.0, 0.7, f"{k}_sec_wide.jpg", 78)
@@ -96,11 +108,13 @@ def main():
         if a["tac"]:
             m["tac"], filled = stitch(f"{ARCGIS}/VFR_Terminal/MapServer", 12, a["lat"], a["lon"], 0.2, 0.15, f"{k}_tac.jpg")
         if a["sat"]:
-            m["sat"], _ = stitch(IMAGERY, 17, a["lat"], a["lon"], 0.013, 0.0065, f"{k}_sat.jpg", 80)
+            dlon, dlat = a.get("sat_span", (0.013, 0.0065))
+            m["sat"], _ = stitch(IMAGERY, 16 if dlon > 0.02 else 17, a["lat"], a["lon"], dlon, dlat, f"{k}_sat.jpg", 80)
         for name, code in a["pdfs"].items():
-            render_pdf(code, f"{name}.png")
+            code, rot = code if isinstance(code, tuple) else (code, 0)
+            render_pdf(code, f"{name}.png", rot)
         meta[icao] = m
-    with open(os.path.join(HERE, "charts.json"), "w") as f:
+    with open(path, "w") as f:
         json.dump(meta, f, indent=1)
 
 

@@ -124,7 +124,8 @@ def _wx_text(ap: dict) -> str:
     if ap["towered"]:
         return (f"{ap['name']} information {ap['atis_letter']}, {ap['atis_time']}. {ap['wx_spoken']}. "
                 f"Landing and departing runway {rwy_words(ap['runway'])}. "
-                f"Advise on initial contact you have information {ap['atis_letter']}.")
+                + (f"{ap['atis_extra']}. " if ap.get("atis_extra") else "")
+                + f"Advise on initial contact you have information {ap['atis_letter']}.")
     return (f"{ap['name'].split(' (')[0]}, {ap['atc_name']} Regional Airport automated weather observation, {ap['atis_time']}. "
             f"{ap['wx_spoken']}.")
 
@@ -132,6 +133,7 @@ def _wx_text(ap: dict) -> str:
 # Valid VHF COM frequencies that belong to no station in any training airport
 def _random_unused_freq() -> str:
     used = {v for ap in AIRPORTS.values() for v in ap["frequencies"].values()}
+    used |= {v for sc in SCENARIOS.values() if sc.get("airport") for v in sc["airport"]["frequencies"].values()}
     used |= {"121.500", "122.750", "123.450", "122.800", "122.900", "123.000"}
     while True:
         f = f"{random.randrange(118000, 136000, 25) / 1000:.3f}"
@@ -139,8 +141,16 @@ def _random_unused_freq() -> str:
             return f
 
 
-def _fmt_say(t: str, acft: str, cs_phon: str) -> str:
-    return t.replace("{acft}", acft).replace("{cs}", cs_phon)
+def _fmt_say(t: str, acft: str, cs_phon: str, sq: str = "") -> str:
+    return t.replace("{acft}", acft).replace("{cs}", cs_phon).replace("{sq}", sq)
+
+
+def _new_squawk() -> str:
+    """Discrete transponder code (octal digits), never a special one."""
+    while True:
+        c = "".join(random.choice("01234567") for _ in range(4))
+        if c[0] != "0" and c not in ("1200", "7500", "7600", "7700", "7777", "1255", "1277") and not c.startswith("12"):
+            return c
 
 
 
@@ -395,15 +405,18 @@ async def get_chart(name: str):
 def _detect_handoff(atc_text: str, ap: dict) -> Optional[tuple]:
     """'contact state tower on one one eight point eight' -> (facility, frequency) of the NEW controller."""
     t = (atc_text or "").lower()
-    m = re.search(r"contact\s+(?:[a-z]+\s+){0,3}?(tower|ground|approach|departure)\b", t)
+    m = re.search(r"contact\s+(?:[a-z]+\s+){0,3}?(tower|ground|approach|departure|clearance)\b", t)
     if not m:
         return None
     who = m.group(1)
     fq = ap["frequencies"]
-    for key, label in (("tower", "Tower"), ("ground", "Ground"), ("approach", "Approach"), ("departure", "Approach")):
-        if key in who and label in fq:
-            name = "Departure" if key == "departure" else label
-            return f"{ap['atc_name']} {name}", fq[label]
+    for key, labels in (("tower", ("Tower",)), ("ground", ("Ground",)), ("approach", ("Approach",)),
+                        ("departure", ("Departure", "Approach")), ("clearance", ("Clearance",))):
+        for label in labels:
+            if key in who and label in fq:
+                name = "Departure" if key == "departure" else label
+                station = ap.get("approach_name", ap["atc_name"]) if key in ("approach", "departure") else ap["atc_name"]
+                return f"{station} {name}", fq[label]
     return None
 
 
@@ -422,8 +435,10 @@ async def create_session(req: CreateSessionReq):
     acft_word = aircraft.split()[0] if aircraft.split()[0] != "Piper" else "Cherokee"
     cs_phon = phonetic(callsign[1:] if callsign.startswith("N") and len(callsign) > 3 else callsign).lower()
     session_id = str(uuid.uuid4())
+    squawk = _new_squawk() if s.get("squawk") else None
+    sq_words = rwy_words(squawk) if squawk else ""
     objectives = [{"id": o["id"], "title": o["title"], "detail": o["detail"],
-                   "instruction": o.get("instruction", ""), "say": _fmt_say(o.get("say", ""), acft_word, cs_phon),
+                   "instruction": o.get("instruction", ""), "say": _fmt_say(o.get("say", ""), acft_word, cs_phon, sq_words),
                    "status": "pending"} for o in s["objectives"]]
     objectives[0]["status"] = "active"
 
@@ -445,6 +460,7 @@ async def create_session(req: CreateSessionReq):
         "active_facility": s["expected"]["facility"],
         "tuned_frequency": _random_unused_freq(),
         "transponder": "1200",
+        "squawk": squawk, "squawk_words": sq_words,
         "objectives": objectives,
         "transcript": [],
         "atis_obtained": False,
@@ -547,8 +563,8 @@ async def get_traffic(session_id: str, frequency: str, chain: bool = False, sile
 
 
 def _station_name(ap: dict, key: str) -> str:
-    if key == "Approach":
-        return f"{ap.get('approach_name', ap['atc_name'])} Approach"
+    if key in ("Approach", "Departure"):
+        return f"{ap.get('approach_name', ap['atc_name'])} {key}"
     if key == "CTAF":
         return f"{ap['atc_name']} Traffic"
     return f"{ap['atc_name']} {key}"
@@ -586,6 +602,32 @@ async def transmit(session_id: str, req: TransmitReq):
     tuned = req.frequency or doc.get("tuned_frequency")
     transcript = doc.get("transcript", [])
     n0 = len(transcript)  # only lines added after this point are written back ($push), never the whole list
+
+    # Readback of a frequency change ("Tower one one eight point three, 8AE") still on the old frequency: correct
+    # radio practice, the old controller says nothing more (instead of "contact Tower on ..." again)
+    prev = doc.get("prev_frequency")
+    if tuned and prev and _freq_equal(tuned, prev) and not _freq_equal(tuned, doc["active_frequency"]) \
+            and not doc.get("handoff_ack") and 0 < len(req.message.split()) <= 25 \
+            and not re.search(r"\brequest|\bready\b|inbound|information|holding short|say again", req.message, re.I):
+        transcript.append({"role": "pilot", "text": req.message, "ts": datetime.utcnow().isoformat(), "is_text": req.is_text, "freq": tuned})
+        objs = doc["objectives"]
+        for o in objs:
+            if o["id"] in s.get("handoff_objs", []) and o["status"] != "done":
+                o["status"] = "done"
+        if not any(o["status"] in ("active", "needs_correction") for o in objs):
+            nxt = next((o for o in objs if o["status"] == "pending"), None)
+            if nxt:
+                nxt["status"] = "active"
+        instr = (f"Bien, colacionaste el cambio de frecuencia. Ahora sintoniza {doc['active_facility']} en {doc['active_frequency']} "
+                 "y haz tu llamada.") if doc["mode"] == "guided" else ""
+        if instr:
+            transcript.append({"role": "instructor", "text": instr, "ts": datetime.utcnow().isoformat()})
+        await _db.atc_sessions_v2.update_one(
+            {"id": session_id}, {"$set": {"objectives": objs, "handoff_ack": True, "updated_at": datetime.utcnow()},
+                                 "$push": {"transcript": {"$each": transcript[n0:]}}})
+        return {"no_response": False, "atc": "", "audio_base64": None, "duration_ms": 0,
+                "facility": doc.get("prev_facility") or doc["active_facility"], "frequency": doc["active_frequency"], "handoff": None,
+                "instructor": instr, "objectives": objs, "session_complete": False}
 
     # Deterministic frequency rule: wrong frequency -> no correct response
     if tuned and not _freq_equal(tuned, doc["active_frequency"]):
@@ -673,8 +715,11 @@ async def transmit(session_id: str, req: TransmitReq):
             transcript=t_lines, pilot=req.message, mode=doc["mode"], position=position,
             scenario_name=s["name"], current_facility=doc["active_facility"],
             flow=s["flow"].format(atc=ap["atc_name"], runway=ap["runway"], taxi=s.get("taxi", ""),
-                                  gnd=f.get("Ground", ""), twr=f.get("Tower", "")),
+                                  gnd=f.get("Ground", ""), twr=f.get("Tower", ""), sq=doc.get("squawk_words") or ""),
         )
+        if doc.get("squawk"):
+            user += (f"\n\nASSIGNED TRANSPONDER CODE for this flight: {doc['squawk']} (spoken '{doc['squawk_words']}'). "
+                     f"Never assign a different code. The pilot's transponder currently shows {doc.get('transponder') or '1200'}.")
     if not s.get("ctaf"):
         user += _traffic_block(req.traffic)
     result = await _llm_json(JSON_SYS, user) or {}
@@ -761,6 +806,17 @@ async def transmit(session_id: str, req: TransmitReq):
             land_cleared = True
             pending_clearance = False
 
+    # The pilot switched to the new controller without reading back the hand-off: that objective is over (lenient),
+    # but in guided mode remind them that the frequency change is read back
+    if doc.get("prev_frequency") and not doc.get("handoff_ack"):
+        missed = [o for o in objs if o["id"] in s.get("handoff_objs", []) and o["status"] != "done"]
+        for o in missed:
+            o["status"] = "done"
+        if missed and doc["mode"] == "guided":
+            instructor = (f"Recuerda colacionar el cambio de frecuencia antes de cambiar (p. ej. '{facility.split()[-1]} "
+                          f"{_freq_words(doc['active_frequency'])}, <matrícula>'). " + instructor).strip()
+    was_done = {o["id"] for o in objs if o["status"] == "done"}
+
     # Merge objective statuses (an objective already done stays done)
     status_map = {}
     for u in (result.get("objectives") or []):
@@ -784,6 +840,10 @@ async def transmit(session_id: str, req: TransmitReq):
             nxt["status"] = "active"
     if s.get("ctaf"):
         session_complete = any(o["id"] == "ctaf_clear" and o["status"] == "done" for o in objs)
+    # Squawk just read back: remind (guided) to set it on the transponder if it is not there yet
+    if doc.get("squawk") and doc["mode"] == "guided" and (doc.get("transponder") or "1200") != doc["squawk"] \
+            and any(o["id"] in ("clearance_readback", "squawk_readback") and o["status"] == "done" and o["id"] not in was_done for o in objs):
+        instructor = (instructor + f" Pon el código {doc['squawk']} en el transpondedor (XPDR).").strip()
 
     # Busy controller: sometimes "standby" first, the full reply a few seconds later
     standby = None
@@ -830,6 +890,9 @@ async def transmit(session_id: str, req: TransmitReq):
         {"$set": {
             "objectives": objs,
             "active_facility": next_facility, "active_frequency": next_freq,
+            **({"prev_frequency": doc["active_frequency"], "prev_facility": facility, "handoff_ack": False}
+               if handoff and not _freq_equal(next_freq, doc["active_frequency"]) else
+               {"handoff_ack": True} if doc.get("prev_frequency") and not doc.get("handoff_ack") else {}),
             "complete": session_complete,
             "pending_clearance": pending_clearance and not student_cleared and not land_cleared,
             "student_cleared": student_cleared,

@@ -96,7 +96,7 @@ export default function ATCCatalog() {
                     <Text style={styles.cardCity}>{a.city}</Text>
                   </View>
                   <View style={[styles.typeBadge, { backgroundColor: a.towered ? 'rgba(33,150,243,0.15)' : 'rgba(255,152,0,0.15)' }]}>
-                    <Text style={[styles.typeText, { color: a.towered ? C.atc : C.amber }]}>{a.towered ? 'Con torre' : 'No controlado'}</Text>
+                    <Text style={[styles.typeText, { color: a.towered ? C.atc : C.amber }]}>{a.towered ? `Clase ${a.class} · torre` : 'No controlado'}</Text>
                   </View>
                 </View>
                 <View style={styles.metaRow}>
