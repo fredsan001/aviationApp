@@ -56,7 +56,6 @@ Profile tab -> "Eliminar Cuenta y Datos".
 
 The microphone is used only in the Practice tab (ATC Simulator and Listening
 Test) to record the user's voice for transcription and AI evaluation.
-Background audio is used so lesson audio continues when the screen locks.
 ```
 
 ## 6. App Privacy (cuestionario) — respuestas
@@ -93,4 +92,6 @@ Sugerencia de capturas: 1) Pantalla de inicio, 2) Biblioteca de videos, 3) Repro
 - [ ] App Privacy completado (tabla arriba)
 - [ ] Age rating completado
 - [ ] Notas de review con código AEROREVIEW pegadas
-- [ ] Probar en TestFlight: login, video, micrófono del simulador, audio en background
+- [ ] Probar en TestFlight: login (códigos demo de `apple-review/`), video, micrófono del simulador
+
+> Versión 1.0.7: notas de revisión y cuentas demo actualizadas en `apple-review/notas-app-review.md`.

@@ -114,6 +114,20 @@ async def startup_init_storage():
 
     asyncio.create_task(_warm_storage())
 
+
+@app.on_event("startup")
+async def startup_seed_review_demo():
+    """SEED_REVIEW_DEMO=true + REVIEW_DEMO_CODE: make sure the App Review demo data exists
+    (idempotent; see seed_review_demo.py). Lets you seed production without a shell."""
+    if (os.environ.get("SEED_REVIEW_DEMO") or "").strip().lower() not in ("1", "true", "yes"):
+        return
+    try:
+        import seed_review_demo
+        summary = await seed_review_demo.seed(db, os.environ.get("REVIEW_DEMO_CODE", ""), log=logger.info)
+        logger.info(f"Review demo data ready: {summary}")
+    except (Exception, SystemExit) as e:
+        logger.warning(f"Review demo seed skipped: {e}")
+
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}

@@ -87,3 +87,6 @@ memory/test_credentials.md
 .env
 .env.*
 *.env
+
+# App Review credentials (generated locally, never commit)
+apple-review/*.local.*
