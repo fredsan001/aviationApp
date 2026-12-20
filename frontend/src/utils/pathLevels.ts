@@ -45,6 +45,7 @@ export interface PathSection {
   phrases?: PathPhrase[];
   learned?: string[];
   quiz_best?: number;
+  intro_video?: { id: string; title: string; duration?: number; completed: boolean } | null;
   videos: any[];
   videos_completed: number;
   written_passed: boolean;
@@ -53,7 +54,7 @@ export interface PathSection {
   unlocked: boolean;
 }
 
-export type StepKey = 'vocab' | 'videos' | 'practice' | 'sim' | 'eval';
+export type StepKey = 'intro' | 'vocab' | 'videos' | 'practice' | 'sim' | 'eval';
 export type StepState = 'done' | 'now' | 'next' | 'lock';
 
 export interface LevelStep {
@@ -83,6 +84,12 @@ export function levelSteps(s: PathSection): LevelStep[] {
   const evalDone = s.written_passed && s.audio_passed;
 
   const steps: LevelStep[] = [];
+  const intro = s.intro_video;
+  if (intro) {
+    // Lesson video: suggested first, but not needed to pass the level
+    const mins = intro.duration ? ` · ${Math.max(1, Math.round(intro.duration / 60))} min` : '';
+    steps.push({ key: 'intro', title: 'Clase', sub: `Explicación en video${mins}`, state: intro.completed ? 'done' : 'next', label: intro.completed ? 'Hecho' : '', required: false });
+  }
   if (nP > 0) {
     steps.push({ key: 'vocab', title: 'Vocabulario', sub: `${nP} frases con audio de radio`, state: vocabDone ? 'done' : 'next', label: vocabDone ? 'Hecho' : `${learned}/${nP}`, required: true });
   }
@@ -106,7 +113,7 @@ export function levelSteps(s: PathSection): LevelStep[] {
   });
 
   // The first required step that is not done is the current one
-  const cur = steps.find((st) => st.required && st.state === 'next');
+  const cur = steps.find((st) => (st.required || st.key === 'intro') && st.state === 'next');
   if (cur) {
     cur.state = 'now';
     if (!cur.label) cur.label = 'Ahora';
