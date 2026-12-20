@@ -217,7 +217,8 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
       if (a.s < conflictS && inboundOnShared) limit = Math.min(limit, a.s);
       // A new departure stays at the ramp until its taxi call has actually been heard (it rolls only afterwards)
       const callPending = !a.fired.includes('out:0') || a.awaitCall || now < a.holdUntil;
-      if (a.awaitCall && now > (a.callAt ?? now) + 35000) a.awaitCall = false;   // safety (> the 30 s the call may wait for a free frequency)
+      // safety (> the 30 s the call may wait for a free frequency): withdraw the call and ask again, never roll unheard
+      if (a.awaitCall && now > (a.callAt ?? now) + 35000) { a.awaitCall = false; a.fired = a.fired.filter((f) => f !== 'out:0'); }
       if (!callPending) a.s = Math.max(a.s, Math.min(limit, a.s + step));
       // Held at the ramp for an inbound aircraft: Ground must say so (after its taxi call), and release it afterwards
       const yielding = a.s < conflictS && inboundOnShared;

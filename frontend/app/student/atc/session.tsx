@@ -290,13 +290,17 @@ export default function Session() {
     // (the simulation runs at 3x, so ~12 s later "midfield" would be heard while it is already on final)
     const stale = () => !ev.hold && ev.idx !== undefined && ev.at !== undefined && Date.now() - ev.at > (ev.idx === 0 ? 30000 : 12000);
     if (stale()) return;
-    // A takeoff clearance is withdrawn (and asked again later) when it cannot be said while the runway is still free
+    // Calls the aircraft waits for: its first taxi call (stage 'out') and its takeoff clearance (stage 'hold').
+    // When one cannot be said (frequency busy too long / runway no longer free) it is withdrawn and asked again
+    // later: the aircraft never moves on a call nobody heard.
+    const isTko = !!ev.hold && ev.agent.stage === 'hold';
     const withdraw = () => {
+      const tag = isTko ? 'hold:h' : 'out:0';
       agentsRef.current = agentsRef.current.map((a) => (a.id === ev.agent.id
-        ? { ...a, awaitCall: false, fired: a.fired.filter((f) => f !== 'hold:h') } : a));
+        ? { ...a, awaitCall: false, fired: a.fired.filter((f) => f !== tag) } : a));
     };
     const rwyOk = () => !planRef.current || runwayFreeForAI(agentsRef.current, planRef.current, ev.agent.id, studentRwyRef.current);
-    if (ev.hold) {
+    if (isTko) {
       const cur = agentsRef.current.find((a) => a.id === ev.agent.id);
       if (!cur || cur.stage !== 'hold' || !cur.awaitCall) return;   // already withdrawn / superseded
       if (!rwyOk()) { withdraw(); return; }
@@ -328,7 +332,7 @@ export default function Session() {
         else if (ev.hold) withdraw(); else release();
         return;
       }
-      if (ev.hold) {
+      if (isTko) {
         const cur = agentsRef.current.find((a) => a.id === ev.agent.id);
         if (!cur || cur.stage !== 'hold' || !cur.awaitCall) return;
         if (!rwyOk()) { withdraw(); return; }

@@ -702,15 +702,24 @@ async def transmit(session_id: str, req: TransmitReq):
     tko_done = any(o["id"] == "takeoff" and o["status"] == "done" for o in objs)
     pending_clearance = bool(doc.get("pending_clearance"))
     runway_blocked = False
+    # The pilot only read back the "hold short" while waiting: a controller does not answer a correct readback
+    # (repeating the instruction every time sounds broken); Tower calls back with the clearance when the runway is free
+    hold_readback = bool(re.search(r"\bhold(ing)? short\b|\bholding\b|\bwilco\b|\broger\b", req.message, re.I)) \
+        and not re.search(r"\bready\b|\brequest", req.message, re.I)
+    if dep_student and not tko_done and atc_text and doc.get("pending_clearance") and hold_readback \
+            and not re.search(r"cleared for take ?off|line up and wait", atc_text, re.I):
+        atc_text = ""
     if dep_student and not tko_done and atc_text:
         clears = re.search(r"cleared for take ?off|line up and wait|position and hold", atc_text, re.I)
         if rw is not None and not rw.get("available", True) and clears:
             runway_blocked = True
             why = re.sub(r"[^A-Za-z0-9 ,.\-]", "", str(rw.get("why") or "traffic"))[:120] or "traffic"
             atc_text = f"{doc['aircraft_type'].split()[0]} {doc['callsign_phonetic']}, hold short runway {rwy_words(ap['runway'])}, {why}."
+            if hold_readback and doc.get("pending_clearance"):
+                atc_text = ""   # already told to hold: no need to repeat it after the readback
             session_complete = False
             pending_clearance = True
-            if doc["mode"] == "guided":
+            if doc["mode"] == "guided" and atc_text:
                 instructor = ("La pista no está disponible todavía (hay tráfico antes que tú). Lee de vuelta el 'hold short' y "
                               "espera: Torre te llamará con la autorización de despegue cuando la pista quede libre.")
         elif clears:
