@@ -96,9 +96,9 @@ export function levelSteps(s: PathSection): LevelStep[] {
   if (nV > 0) {
     steps.push({ key: 'videos', title: 'Videos', sub: `Comunicaciones reales · ${s.videos_completed} de ${nV}`, state: videosDone ? 'done' : 'next', label: videosDone ? 'Hecho' : `${s.videos_completed}/${nV}`, required: true });
   }
-  if (nP > 0) {
+  {
     steps.push({
-      key: 'practice', title: 'Práctica', sub: 'Escucha la radio y elige lo que oíste',
+      key: 'practice', title: 'Práctica', sub: 'Escucha al controlador y elige tu readback',
       state: practiceDone ? 'done' : 'next',
       label: practiceDone ? `${s.quiz_best}%` : (s.quiz_best ? `Mejor ${s.quiz_best}%` : ''),
       required: true,

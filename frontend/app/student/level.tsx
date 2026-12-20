@@ -69,7 +69,7 @@ export default function LevelScreen() {
         router.push({ pathname: '/student/phrases', params: { sectionId: level.id, mode: 'learn' } });
         break;
       case 'practice':
-        router.push({ pathname: '/student/phrases', params: { sectionId: level.id, mode: 'quiz' } });
+        router.push({ pathname: '/student/readback' as any, params: { sectionId: level.id, name: level.name } });
         break;
       case 'sim':
         router.push('/student/atc');
@@ -85,7 +85,7 @@ export default function LevelScreen() {
     intro: 'Ver la clase',
     vocab: (level.learned?.length || 0) > 0 ? 'Seguir con el vocabulario' : 'Empezar el vocabulario',
     videos: 'Ver los videos',
-    practice: 'Seguir con la práctica',
+    practice: (level.quiz_best || 0) > 0 ? 'Seguir con la práctica' : 'Empezar la práctica',
     eval: 'Ir a la evaluación',
   };
 

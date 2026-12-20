@@ -322,6 +322,10 @@ export const apiService = {
     const response = await api.post(`/path-sections/${sectionId}/practice/${accessCode}`, { learned: data.learned || [], score: data.score ?? null });
     return response.data;
   },
+  getReadbackQuiz: async (sectionId: string, n: number = 8) => {
+    const response = await api.get(`/path-sections/${sectionId}/readback`, { params: { n }, timeout: 30000 });
+    return response.data;
+  },
   getPhraseAudioUrl: (text: string, facility: string = 'ground', radio: boolean = true) =>
     `${API_URL}/api/path/phrase-audio?text=${encodeURIComponent(text)}&facility=${encodeURIComponent(facility)}&radio=${radio ? 1 : 0}`,
   getWrittenEval: async (sectionId: string) => {

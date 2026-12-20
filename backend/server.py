@@ -2995,6 +2995,17 @@ async def path_phrase_audio(text: str, facility: str = "ground", radio: int = 1)
         raise HTTPException(status_code=503, detail="Audio no disponible")
     return Response(content=mp3, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
+@api_router.get("/path-sections/{section_id}/readback")
+async def get_readback_quiz(section_id: str, n: int = 8):
+    """Readback challenge cards for the level's Práctica step (built from the ATC trainer airports)."""
+    import readback
+    section = await db.path_sections.find_one({"id": section_id})
+    if not section:
+        raise HTTPException(status_code=404, detail="Section not found")
+    cat = await db.categories.find_one({"id": section.get("category_id")})
+    cards = await run_in_threadpool(readback.build_quiz, (cat or {}).get("name", ""), max(4, min(12, n)))
+    return {"cards": cards, "pass_score": section.get("pass_score", 60)}
+
 class PracticeUpdate(BaseModel):
     learned: List[str] = []
     score: Optional[int] = None
