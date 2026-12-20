@@ -294,7 +294,7 @@ export const apiService = {
     const response = await api.get('/path-sections');
     return response.data;
   },
-  createPathSection: async (data: { name: string; category_id: string; order: number; keywords: string[]; pass_score: number; subtitle?: string; description?: string }) => {
+  createPathSection: async (data: { name: string; category_id: string; order: number; keywords: string[]; pass_score: number; subtitle?: string; description?: string; video_ids?: string[] }) => {
     const response = await api.post('/path-sections', data);
     return response.data;
   },
