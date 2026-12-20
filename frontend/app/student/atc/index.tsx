@@ -1,8 +1,8 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { apiService } from '../../../src/utils/api';
 import { getPack, downloadPack, deletePack, packSupported, fmtMB } from '../../../src/utils/atcPack';
 
@@ -63,6 +63,16 @@ export default function ATCCatalog() {
       { text: 'Borrar', style: 'destructive', onPress: doIt },
     ]);
   };
+
+  // Opened for one airport (e.g. from ATC Live): go straight to its scenarios once the list is loaded
+  const { icao: wantIcao } = useLocalSearchParams<{ icao?: string }>();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (!wantIcao || autoOpened.current || loading || !airports.some((a) => a.icao === wantIcao)) return;
+    autoOpened.current = true;
+    choose(String(wantIcao));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantIcao, loading, airports]);
 
   const ap = airports.find((a) => a.icao === selected);
   const list = scenarios.filter((s) => s.airport_icao === selected);
