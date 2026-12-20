@@ -71,6 +71,12 @@ const NOTES_KEY = 'atc_live_notes';
 // LiveATC pages stay in the app; anything else (ad clicks, other sites, playlists) opens outside
 const isLiveAtc = (url: string) => /^https?:\/\/([a-z0-9-]+\.)*liveatc\.net(\/|$|\?)/i.test(url);
 const isPlaylist = (url: string) => /\.(pls|m3u8?)(\?|$)/i.test(url);
+// Cloudflare's "verifying you are human" check that LiveATC uses: its pages must load inside the WebView
+const isChallenge = (url: string) => /^https?:\/\/([a-z0-9-]+\.)*(cloudflare\.com|turnstile\.com)(\/|$|\?)/i.test(url);
+const CHALLENGE_TITLE = /just a moment|un momento|attention required|verif|checking your browser|cloudflare/i;
+// Reports the page title so the app can tell when the verification never finishes
+const TITLE_JS = `(function(){function s(){try{window.ReactNativeWebView.postMessage(JSON.stringify({t:document.title||''}))}catch(e){}}
+s();setInterval(s,2000);})();true;`;
 
 export default function ATCListen() {
   const { id, icao } = useLocalSearchParams<{ id?: string; icao?: string }>();
@@ -84,6 +90,8 @@ export default function ATCListen() {
   const [note, setNote] = useState('');
   const [notes, setNotes] = useState<{ feed: string; text: string; at: string }[]>([]);
   const playerRef = useRef<AudioPlayer | null>(null);
+  const [stuck, setStuck] = useState(false);
+  const challengeSince = useRef(0);
 
   useEffect(() => {
     if (!icao) return;
@@ -205,10 +213,28 @@ export default function ATCListen() {
               mediaPlaybackRequiresUserAction={false}
               allowsAirPlayForMediaPlayback
               setSupportMultipleWindows={false}
+              sharedCookiesEnabled
+              thirdPartyCookiesEnabled
+              cacheEnabled
+              originWhitelist={['*']}
+              injectedJavaScript={TITLE_JS}
+              onMessage={(e) => {
+                let t = '';
+                try { t = JSON.parse(e.nativeEvent.data).t || ''; } catch { return; }
+                if (CHALLENGE_TITLE.test(t)) {
+                  if (!challengeSince.current) challengeSince.current = Date.now();
+                  else if (Date.now() - challengeSince.current > 15000) setStuck(true);
+                } else {
+                  challengeSince.current = 0;
+                  setStuck(false);
+                }
+              }}
               onLoadEnd={() => setLoading(false)}
               onError={() => { setLoading(false); setFailed(true); }}
               onShouldStartLoadWithRequest={(req) => {
-                if (req.isTopFrame === false) return true;               // ads and players inside the page
+                if (req.isTopFrame === false) return true;               // ads, players and the verification inside the page
+                if (!/^https?:/i.test(req.url)) return true;             // about:blank / blob: / data: used by the verification
+                if (isChallenge(req.url)) return true;
                 if (isLiveAtc(req.url) && !isPlaylist(req.url)) return true;
                 if (/^https?:/i.test(req.url)) Linking.openURL(req.url).catch(() => {});
                 return false;
@@ -218,6 +244,20 @@ export default function ATCListen() {
               <View style={styles.webLoading} pointerEvents="none">
                 <ActivityIndicator color={C.blue} />
                 <Text style={styles.dim}>Cargando LiveATC…</Text>
+              </View>
+            )}
+            {stuck && (
+              <View testID="listen-stuck" style={styles.stuckBar}>
+                <Text style={styles.stuckText}>La verificación de LiveATC no termina dentro de la app.</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TouchableOpacity style={[styles.secondaryBtn, { minHeight: 40 }]}
+                    onPress={() => { challengeSince.current = 0; setStuck(false); setLoading(true); setReload((r) => r + 1); }}>
+                    <Text style={styles.secondaryBtnText}>Reintentar</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.primaryBtn, { minHeight: 40, flex: 1 }]} onPress={openOutside}>
+                    <Text style={styles.primaryBtnText}>Abrir en el navegador</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
           </>
@@ -323,6 +363,8 @@ const styles = StyleSheet.create({
   webBox: { marginHorizontal: 12, marginTop: 12, borderRadius: 12, overflow: 'hidden', backgroundColor: '#F4F4F4' },
   webLoading: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#1A1A1A' },
   webFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 16, backgroundColor: '#1A1A1A' },
+  stuckBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 10, gap: 8, backgroundColor: 'rgba(18,18,18,0.94)' },
+  stuckText: { color: C.text, fontSize: 13 },
   warnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 12, marginTop: 8 },
   warnText: { color: C.soft, fontSize: 12, flex: 1 },
   tabs: { flexDirection: 'row', gap: 4, padding: 4, marginHorizontal: 12, marginTop: 12, backgroundColor: C.card, borderRadius: 10 },
