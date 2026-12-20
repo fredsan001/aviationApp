@@ -3038,8 +3038,14 @@ async def generate_section_questions(section_id: str):
 
 async def _section_progress(section: dict, progress_map: dict, passed_map: dict):
     """Compute a student's completion state for one section."""
+    cat_id = section["category_id"]
+    match = [{"category_ids": cat_id}, {"category_id": cat_id}]
+    # Videos store category NAMES ("category" / "categories"), sections store the id
+    cat = await db.categories.find_one({"id": cat_id})
+    if cat and cat.get("name"):
+        match += [{"category": cat["name"]}, {"categories": cat["name"]}]
     videos = await db.videos.find({
-        "$or": [{"category_ids": section["category_id"]}, {"category_id": section["category_id"]}],
+        "$or": match,
         "is_published": {"$ne": False},
     }).sort("created_at", 1).to_list(200)
     video_list = []
