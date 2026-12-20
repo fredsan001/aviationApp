@@ -18,6 +18,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { router } from 'expo-router';
 import { useAppStore } from '../src/store/appStore';
 import { apiService } from '../src/utils/api';
+import { normalizeAccessCode, describeLoginError } from '../src/utils/accessCode';
 import { videoCache } from '../src/utils/videoCache';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -205,18 +206,26 @@ export default function HomeScreen() {
     setLoading(true);
     try {
       const deviceId = await getDeviceId();
-      const result = await apiService.verifyAccessCode(savedCode, deviceId);
-      storeAccessCode(savedCode, result.client_name, result.days_remaining ?? null);
+      const result = await apiService.verifyAccessCode(normalizeAccessCode(savedCode), deviceId);
+      const code = result.code || normalizeAccessCode(savedCode);
+      storeAccessCode(code, result.client_name, result.days_remaining ?? null);
       router.replace('/student');
     } catch (error: any) {
-      // If auto-login fails, clear saved code and show login screen
+      // Only forget the saved code when the server rejected it; on a network
+      // problem keep it so the student can just tap "Iniciar" again.
+      const info = describeLoginError(error);
       console.log('Auto-login failed, showing login screen');
-      if (Platform.OS === 'web') {
-        localStorage.removeItem('saved_access_code');
-      } else {
-        await SecureStore.deleteItemAsync('saved_access_code');
+      if (info.clearSaved) {
+        try {
+          if (Platform.OS === 'web') {
+            localStorage.removeItem('saved_access_code');
+          } else {
+            await SecureStore.deleteItemAsync('saved_access_code');
+          }
+        } catch {}
+        setAccessCode('');
       }
-      setAccessCode('');
+      showErrorModal(info.title, info.message);
       setAutoLogging(false);
     } finally {
       setLoading(false);
@@ -246,8 +255,9 @@ export default function HomeScreen() {
 
   const handleStudentLogin = async () => {
     Keyboard.dismiss();
-    if (!accessCode.trim()) {
-      showErrorModal('Error', 'Por favor ingresa tu código de acceso');
+    const typed = normalizeAccessCode(accessCode);
+    if (!typed) {
+      showErrorModal('Falta el código', 'Por favor ingresa tu código de acceso');
       return;
     }
     
@@ -256,30 +266,18 @@ export default function HomeScreen() {
       // Get device ID for single-device enforcement
       const deviceId = await getDeviceId();
       
-      const result = await apiService.verifyAccessCode(accessCode.trim().toUpperCase(), deviceId);
+      const result = await apiService.verifyAccessCode(typed, deviceId);
+      // The server answers with the code as it is stored; all progress calls use it.
+      const code = result.code || typed;
       
       // Save the access code for future logins
-      await saveAccessCode(accessCode.trim().toUpperCase());
+      await saveAccessCode(code);
       
-      storeAccessCode(accessCode.trim().toUpperCase(), result.client_name, result.days_remaining ?? null);
+      storeAccessCode(code, result.client_name, result.days_remaining ?? null);
       router.replace('/student');
     } catch (error: any) {
-      const detail = error.response?.data?.detail || 'Código de acceso inválido';
-      
-      // Check if it's a device blocked error
-      if (detail.includes('DEVICE_BLOCKED')) {
-        showErrorModal(
-          '⚠️ Dispositivo Bloqueado',
-          'Este código de acceso ya está registrado en otro dispositivo.\n\nPor favor contacta al administrador para liberarlo.'
-        );
-      } else if (detail.includes('ACCOUNT_INACTIVE')) {
-        showErrorModal(
-          '🔒 Cuenta Inactiva',
-          'Tu cuenta está inactiva.\n\nPor favor contacta al administrador para reactivarla.'
-        );
-      } else {
-        showErrorModal('Error', detail);
-      }
+      const info = describeLoginError(error);
+      showErrorModal(info.title, info.message);
     } finally {
       setLoading(false);
     }
@@ -398,7 +396,11 @@ export default function HomeScreen() {
                     onChangeText={setAccessCode}
                     autoCapitalize="characters"
                     autoCorrect={false}
-                    maxLength={12}
+                    spellCheck={false}
+                    autoComplete="off"
+                    textContentType="none"
+                    keyboardType={Platform.OS === 'ios' ? 'ascii-capable' : 'visible-password'}
+                    maxLength={24}
                     returnKeyType="done"
                     onSubmitEditing={handleStudentLogin}
                   />

@@ -95,7 +95,7 @@ export default function ManageAccessCodes() {
     try {
       const newCode = await apiService.createAccessCode(
         clientName.trim(),
-        customCode.trim() || undefined
+        customCode.replace(/\s+/g, '').toUpperCase() || undefined
       );
       setCodes([newCode, ...codes]);
       setModalVisible(false);
@@ -466,7 +466,7 @@ export default function ManageAccessCodes() {
                 value={customCode}
                 onChangeText={setCustomCode}
                 autoCapitalize="characters"
-                maxLength={12}
+                maxLength={20}
               />
             </View>
 

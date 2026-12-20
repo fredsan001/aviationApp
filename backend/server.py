@@ -253,10 +253,41 @@ def serialize_doc(doc):
     return doc
 
 def generate_access_code():
-    """Generate a unique access code"""
-    import random
-    import string
-    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
+    """Generate a unique access code (no 0/O/1/I so it is easy to read and type)"""
+    import secrets
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return ''.join(secrets.choice(alphabet) for _ in range(8))
+
+ACCESS_CODE_RE = re.compile(r"[A-Z0-9-]{4,20}")
+
+def normalize_code(raw: Optional[str]) -> str:
+    """Codes are compared without spaces and in upper case: what the student types on any
+    keyboard (iPad hardware keyboard, autocorrect, a pasted code with a trailing space) must match."""
+    return re.sub(r"\s+", "", raw or "").upper()
+
+async def find_access_code(raw: Optional[str]):
+    """Find a code by what the student typed. Codes saved before normalisation (lower case or with
+    spaces) are still found, so old accounts keep working."""
+    norm = normalize_code(raw)
+    if not norm or len(norm) > 40:
+        return None
+    doc = await db.access_codes.find_one({"code": norm})
+    if doc:
+        return doc
+    pattern = "^\\s*" + "\\s*".join(re.escape(c) for c in norm) + "\\s*$"
+    return await db.access_codes.find_one({"code": {"$regex": pattern, "$options": "i"}})
+
+def _naive_utc(dt):
+    """Mongo returns naive UTC datetimes; codes created with an ISO date carrying a timezone may not."""
+    if dt is not None and getattr(dt, "tzinfo", None) is not None:
+        from datetime import timezone
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+# Every collection that stores data under a student's access code (re-keyed on code change,
+# wiped on account deletion).
+STUDENT_DATA_COLLECTIONS = ("user_progress", "listening_test_results", "login_history",
+                            "path_practice", "path_eval_results", "atc_attempts_v2")
 
 async def compress_video(input_path: str, output_path: str, video_id: str) -> bool:
     """Compress video to 720p resolution with optimized settings"""
@@ -1039,12 +1070,16 @@ async def retranscribe_video(video_id: str, background_tasks: BackgroundTasks):
 
 @api_router.post("/access-codes", response_model=AccessCode)
 async def create_access_code(code_data: AccessCodeCreate):
-    code = code_data.code if code_data.code else generate_access_code()
-    
-    # Check if code already exists
-    existing = await db.access_codes.find_one({"code": code})
-    if existing:
-        raise HTTPException(status_code=400, detail="Access code already exists")
+    code = normalize_code(code_data.code)
+    if code:
+        if not ACCESS_CODE_RE.fullmatch(code):
+            raise HTTPException(status_code=422, detail="El código debe tener de 4 a 20 letras, números o guiones, sin espacios.")
+        if await find_access_code(code):
+            raise HTTPException(status_code=400, detail="Ese código ya existe. Elige otro.")
+    else:
+        code = generate_access_code()
+        while await db.access_codes.find_one({"code": code}):
+            code = generate_access_code()
     
     access_code = AccessCode(
         code=code,
@@ -1063,12 +1098,13 @@ async def get_access_codes():
 
 @api_router.post("/access-codes/verify")
 async def verify_access_code(verify: AccessCodeVerify):
-    code = await db.access_codes.find_one({"code": verify.code})
-    
+    code = await find_access_code(verify.code)
+    stored = code["code"] if code else normalize_code(verify.code)
+
     # Log login attempt
     login_record = {
         "id": str(uuid.uuid4()),
-        "access_code": verify.code,
+        "access_code": stored,
         "device_id": verify.device_id,
         "timestamp": datetime.utcnow(),
         "success": False,
@@ -1079,7 +1115,7 @@ async def verify_access_code(verify: AccessCodeVerify):
     if not code:
         login_record["failure_reason"] = "Invalid access code"
         await db.login_history.insert_one(login_record)
-        raise HTTPException(status_code=401, detail="Código de acceso inválido")
+        raise HTTPException(status_code=401, detail="INVALID_CODE: Código de acceso no encontrado. Revisa que esté bien escrito.")
     
     if not code.get('is_active'):
         login_record["failure_reason"] = "Inactive account"
@@ -1090,11 +1126,12 @@ async def verify_access_code(verify: AccessCodeVerify):
         )
     
     # Check expiration
-    if code.get('expires_at'):
-        if datetime.utcnow() > code['expires_at']:
+    expires_at = _naive_utc(code.get('expires_at'))
+    if expires_at:
+        if datetime.utcnow() > expires_at:
             login_record["failure_reason"] = "Access code expired"
             await db.login_history.insert_one(login_record)
-            raise HTTPException(status_code=401, detail="Access code has expired")
+            raise HTTPException(status_code=403, detail="CODE_EXPIRED: Tu código de acceso venció. Contacta a tu instructor para renovarlo.")
     
     # Single device enforcement (skipped for demo/review codes)
     if verify.device_id and not code.get('is_demo'):
@@ -1112,7 +1149,7 @@ async def verify_access_code(verify: AccessCodeVerify):
         # Register this device if not already registered
         if not registered_device:
             await db.access_codes.update_one(
-                {"code": verify.code},
+                {"code": stored},
                 {"$set": {
                     "registered_device_id": verify.device_id,
                     "device_registered_at": datetime.utcnow()
@@ -1125,16 +1162,17 @@ async def verify_access_code(verify: AccessCodeVerify):
     
     # Update last login time
     await db.access_codes.update_one(
-        {"code": verify.code},
+        {"code": stored},
         {"$set": {"last_login_at": datetime.utcnow()}}
     )
     
     # Days remaining until membership expires (for in-app expiry reminders)
     days_remaining = None
-    if code.get('expires_at'):
-        days_remaining = max(0, (code['expires_at'] - datetime.utcnow()).days)
+    if expires_at:
+        days_remaining = max(0, (expires_at - datetime.utcnow()).days)
     
-    return {"valid": True, "client_name": code['client_name'], "days_remaining": days_remaining}
+    # "code" is the code as stored: the app keys all progress calls with it.
+    return {"valid": True, "code": stored, "client_name": code['client_name'], "days_remaining": days_remaining}
 
 class ChangeOwnCodeRequest(BaseModel):
     current_code: str
@@ -1147,20 +1185,19 @@ async def change_own_access_code(body: ChangeOwnCodeRequest):
     """Student self-service: change their own access code to a new one.
     All related data (progress, test history) is re-keyed to the new code."""
     import re as _re
-    current = body.current_code.strip().upper()
-    new_code = body.new_code.strip().upper()
-    confirm = body.confirm_new_code.strip().upper()
+    new_code = normalize_code(body.new_code)
+    confirm = normalize_code(body.confirm_new_code)
 
     if new_code != confirm:
         raise HTTPException(status_code=422, detail="CODES_MISMATCH: Los códigos no coinciden")
     if not _re.fullmatch(r"[A-Z0-9-]{4,12}", new_code):
         raise HTTPException(status_code=422, detail="INVALID_FORMAT: Usa 4-12 letras, números o guiones")
-    if new_code == current:
-        raise HTTPException(status_code=422, detail="SAME_CODE: El nuevo código debe ser diferente")
-
-    account = await db.access_codes.find_one({"code": current})
+    account = await find_access_code(body.current_code)
     if not account:
         raise HTTPException(status_code=401, detail="Código actual inválido")
+    current = account["code"]
+    if new_code == normalize_code(current):
+        raise HTTPException(status_code=422, detail="SAME_CODE: El nuevo código debe ser diferente")
     if not account.get("is_active"):
         raise HTTPException(status_code=403, detail="ACCOUNT_INACTIVE: Tu cuenta está inactiva")
     # Keep device binding: same bound device must make the change
@@ -1169,7 +1206,7 @@ async def change_own_access_code(body: ChangeOwnCodeRequest):
         raise HTTPException(status_code=403, detail="DEVICE_BLOCKED: Dispositivo no autorizado")
 
     # Uniqueness (generic error, no enumeration detail)
-    if await db.access_codes.find_one({"code": new_code}):
+    if await find_access_code(new_code):
         raise HTTPException(status_code=409, detail="CODE_TAKEN: Ese código no puede usarse, elige otro")
 
     result = await db.access_codes.update_one(
@@ -1180,8 +1217,8 @@ async def change_own_access_code(body: ChangeOwnCodeRequest):
         raise HTTPException(status_code=401, detail="No se pudo cambiar el código")
 
     # Re-key all denormalized references
-    for coll in (db.user_progress, db.listening_test_results, db.login_history):
-        await coll.update_many({"access_code": current}, {"$set": {"access_code": new_code}})
+    for name in STUDENT_DATA_COLLECTIONS:
+        await db[name].update_many({"access_code": current}, {"$set": {"access_code": new_code}})
 
     return {"ok": True, "access_code": new_code, "client_name": account.get("client_name")}
 
@@ -1235,13 +1272,13 @@ async def delete_student_account(access_code: str):
     """Delete all personal data associated with a student's access code.
     Wipes progress, test results, login history, profile info and device
     registration, then deactivates the code."""
-    code = await db.access_codes.find_one({"code": access_code})
+    code = await find_access_code(access_code)
     if not code:
         raise HTTPException(status_code=404, detail="Access code not found")
+    access_code = code["code"]
 
-    await db.user_progress.delete_many({"access_code": access_code})
-    await db.listening_test_results.delete_many({"access_code": access_code})
-    await db.login_history.delete_many({"access_code": access_code})
+    for name in STUDENT_DATA_COLLECTIONS:
+        await db[name].delete_many({"access_code": access_code})
     await db.access_codes.update_one(
         {"code": access_code},
         {
