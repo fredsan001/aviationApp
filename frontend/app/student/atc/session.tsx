@@ -85,7 +85,7 @@ export default function Session() {
   // Radio traffic in progress (a clip playing, the student talking/waiting for a reply, an aircraft waiting for its call)
   const commActive = () => {
     const b = busyRef.current;
-    return !!(Date.now() < commGrace.current || (b && b.until > Date.now()) || sendingRef.current || recRef.current || pendingReply.current || agentsRef.current.some((a) => a.awaitCall));
+    return !!(Date.now() < commGrace.current || (b && b.until > Date.now()) || sendingRef.current || recRef.current || pendingReply.current || replyWaiting.current || agentsRef.current.some((a) => a.awaitCall));
   };
   const freqRef = useRef(comActive); freqRef.current = comActive;
   const pausedRef = useRef(false);
@@ -95,9 +95,10 @@ export default function Session() {
   const pendingClearRef = useRef(false);    // Tower told the student to hold short: it calls back when the runway is free
   const heldRef = useRef(false);
   // Nobody is keying the frequency (checked again after every network wait, so two transmissions never overlap)
+  const replyWaiting = useRef(false);   // the controller's answer to the student is waiting for a free frequency
   const radioFree = () => {
     const b = busyRef.current;
-    return !(pausedRef.current || sendingRef.current || recRef.current || (b && b.until > Date.now()));
+    return !(pausedRef.current || replyWaiting.current || sendingRef.current || recRef.current || (b && b.until > Date.now()));
   };
   const lastAct = useRef(Date.now());
   const cumRef = useRef<number[]>([0]);
@@ -223,6 +224,7 @@ export default function Session() {
     pausedClip.current = null;
     clipTimers.current.forEach(clearTimeout); clipTimers.current = [];
     pendingReply.current = null; // a cancelled "standby" reply must never lock the radio
+    replyWaiting.current = false;
     try { playerRef.current?.pause(); playerRef.current?.remove(); } catch {}
     playerRef.current = null;
   };
@@ -290,6 +292,12 @@ export default function Session() {
     // (the simulation runs at 3x, so ~12 s later "midfield" would be heard while it is already on final)
     const stale = () => !ev.hold && ev.idx !== undefined && ev.at !== undefined && Date.now() - ev.at > (ev.idx === 0 ? 30000 : 12000);
     if (stale()) return;
+    // One-off calls (give way / resume / hold short): only while still true, and never long after the fact
+    if (!ev.hold && ev.idx === undefined && ev.at !== undefined && Date.now() - ev.at > 20000) return;
+    if (/^twr_hold/.test(ev.key)) {
+      const cur = agentsRef.current.find((a) => a.id === ev.agent.id);
+      if (!cur || cur.stage !== 'hold' || cur.fired.includes('hold:h')) return;   // it has been cleared (or left) meanwhile
+    }
     // Calls the aircraft waits for: its first taxi call (stage 'out') and its takeoff clearance (stage 'hold').
     // When one cannot be said (frequency busy too long / runway no longer free) it is withdrawn and asked again
     // later: the aircraft never moves on a call nobody heard.
@@ -311,7 +319,7 @@ export default function Session() {
     const b = busyRef.current;
     if (pausedRef.current) { trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt), 1500)); return; }
     // Tuned but the frequency is in use: wait for a gap like a real pilot/controller instead of dropping the call
-    if (pendingReply.current || sendingRef.current || recRef.current || (b && b.until > Date.now())) {
+    if (pendingReply.current || replyWaiting.current || sendingRef.current || recRef.current || (b && b.until > Date.now())) {
       if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
       else if (ev.hold) withdraw(); else release();
       return;
@@ -327,7 +335,7 @@ export default function Session() {
       const b2 = busyRef.current;
       if (token !== freqToken.current) { release(); return; }
       if (stale()) return;
-      if (pausedRef.current || sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) {
+      if (pausedRef.current || replyWaiting.current || sendingRef.current || recRef.current || (b2 && b2.until > Date.now())) {
         if (attempt < 15) trafficRetry.current.push(setTimeout(() => onTrafficEventRef.current(ev, attempt + 1), 2000));
         else if (ev.hold) withdraw(); else release();
         return;
@@ -625,12 +633,14 @@ export default function Session() {
       if (!r.no_response && r.atc) {
         const tok = freqToken.current;
         const speakReply = () => {
-          if (tok !== freqToken.current) { pendingReply.current = null; return; }
+          if (tok !== freqToken.current) { pendingReply.current = null; replyWaiting.current = false; return; }
           const bb = busyRef.current;
-          // Never key over the student or anyone else: try again shortly
+          // Never key over the student or anyone else: try again shortly (nobody else keys in the meantime)
           if (pausedRef.current || sendingRef.current || recRef.current || (bb && bb.until > Date.now())) {
-            clipTimers.current.push(setTimeout(speakReply, 2500)); return;
+            replyWaiting.current = true;
+            clipTimers.current.push(setTimeout(speakReply, 1500)); return;
           }
+          replyWaiting.current = false;
           pendingReply.current = null;
           if (r.standby) setTranscript((t) => [...t, { role: 'atc', text: r.atc, facility: r.facility }]);
           playClip(r.audio_base64);

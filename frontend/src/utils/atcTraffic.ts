@@ -189,7 +189,7 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
   const say = (a: Agent, tag: string, key: string, fac: string, giveWay = false) => {
     if (a.fired.includes(tag)) return;
     a.fired = [...a.fired, tag];
-    events.push({ agent: a, key, fac, giveWay });
+    events.push({ agent: a, key, fac, giveWay, at: now });
   };
   const fire = (a: Agent, stage: Stage, idx: number | undefined) => {
     const tag = `${stage}:${idx ?? 'h'}`;
@@ -243,7 +243,9 @@ export function stepAgents(agents: Agent[], plan: any, dt: number, now: number, 
             if (events.length > before) { events[events.length - 1].hold = true; a.awaitCall = true; a.callAt = now; }
           }
         } else if (holdEv && holdEv.fac !== 'CTAF') {
-          say(a, 'hold:wait', 'twr_hold', holdEv.fac);
+          // The reason Tower gives must be the real one: somebody departing (the student or an AI) or traffic on final
+          const departing = studentRwy || agents.some((o) => o.id !== a.id && o.stage === 'dep' && o.s < liftS);
+          say(a, 'hold:wait', departing ? 'twr_hold_dep' : 'twr_hold', holdEv.fac);
         }
       }
       // Safety: the clearance never got on the air (frequency busy too long) -> withdraw it and ask again later,

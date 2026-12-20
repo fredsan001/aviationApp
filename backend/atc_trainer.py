@@ -169,7 +169,7 @@ Current mode: {mode} (guided = give helpful instructor hints; evaluation = minim
 RULES:
 - ATC text: ENGLISH, realistic, concise (<35 words), proper phraseology, numbers spoken individually ("runway two seven", "one thousand").
 - Stay perfectly consistent with earlier clearances. Never contradict yourself.
-- If the pilot reads back correctly, acknowledge ("readback correct"). If wrong, correct it.
+- If the pilot reads back a taxi instruction / frequency change correctly you may acknowledge ("readback correct"); a correct readback of a takeoff or landing clearance, or of "hold short", gets NO reply (atc = ""), exactly as a real Tower. If a readback is wrong, correct it.
 - When the pilot must change controllers, hand off explicitly with "contact <facility> on <frequency>" using the exact frequency listed above. Only hand off AFTER the pilot has given a correct and complete readback; if the readback is incomplete, correct it and do NOT hand off yet.
 - Instructor comment: SHORT, in SPANISH, constructive. Empty string if nothing useful.
 - Update objective statuses based ONLY on what the pilot has actually done. Status is one of: pending, active, done, needs_correction.
@@ -709,7 +709,14 @@ async def transmit(session_id: str, req: TransmitReq):
     if dep_student and not tko_done and atc_text and doc.get("pending_clearance") and hold_readback \
             and not re.search(r"cleared for take ?off|line up and wait", atc_text, re.I):
         atc_text = ""
-    if dep_student and not tko_done and atc_text:
+    # Already cleared for takeoff: the clearance stands. Never follow it with "hold short"/traffic or a "readback correct"
+    # (only a real correction - negative / say again / verify - is kept)
+    student_cleared = bool(doc.get("student_cleared"))
+    if dep_student and student_cleared and atc_text \
+            and re.search(r"hold short|hold position|traffic|readback correct|line up and wait|expect", atc_text, re.I) \
+            and not re.search(r"negative|say again|verify|correction", atc_text, re.I):
+        atc_text = ""
+    if dep_student and not tko_done and not student_cleared and atc_text:
         clears = re.search(r"cleared for take ?off|line up and wait|position and hold", atc_text, re.I)
         if rw is not None and not rw.get("available", True) and clears:
             runway_blocked = True
@@ -724,6 +731,7 @@ async def transmit(session_id: str, req: TransmitReq):
                               "espera: Torre te llamará con la autorización de despegue cuando la pista quede libre.")
         elif clears:
             pending_clearance = False
+            student_cleared = True
         elif re.search(r"hold short|hold position|number two|number three|traffic", atc_text, re.I):
             pending_clearance = True   # told to wait: Tower will call back with the clearance
 
@@ -795,7 +803,8 @@ async def transmit(session_id: str, req: TransmitReq):
             "objectives": objs,
             "active_facility": next_facility, "active_frequency": next_freq,
             "complete": session_complete,
-            "pending_clearance": pending_clearance,
+            "pending_clearance": pending_clearance and not student_cleared,
+            "student_cleared": student_cleared,
             "updated_at": datetime.utcnow(),
         }, "$push": {"transcript": {"$each": transcript[n0:]}}},
     )
@@ -807,7 +816,7 @@ async def transmit(session_id: str, req: TransmitReq):
         "handoff": {"facility": next_facility, "frequency": next_freq} if handoff else None,
         "instructor": instructor, "objectives": objs,
         "session_complete": session_complete, "standby": standby,
-        "pending_clearance": pending_clearance if dep_student else None,
+        "pending_clearance": (pending_clearance and not student_cleared) if dep_student else None,
     }
 
 
@@ -924,7 +933,8 @@ async def clearance(session_id: str):
 async def clearance_said(session_id: str, req: ClearanceSaidReq):
     doc = await _get_session(session_id)
     line = {"role": "atc", "text": req.text[:300], "ts": datetime.utcnow().isoformat(), "facility": doc["active_facility"]}
-    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"pending_clearance": False}, "$push": {"transcript": line}})
+    await _db.atc_sessions_v2.update_one({"id": session_id}, {"$set": {"pending_clearance": False, "student_cleared": True},
+                                                             "$push": {"transcript": line}})
     return {"ok": True}
 
 
