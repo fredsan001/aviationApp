@@ -1397,7 +1397,7 @@ h1{color:#1565C0}h2{color:#1976D2;margin-top:28px}footer{margin-top:40px;color:#
 </head>
 <body>
 <h1>Privacy Policy — AeroEnglish</h1>
-<p><em>Last updated: June 2026</em></p>
+<p><em>Last updated: December 2026</em></p>
 <p>AeroEnglish ("the App") is an educational application for learning aviation English and ATC (Air Traffic Control) communications. This policy describes what data we collect and how we use it.</p>
 
 <h2>1. Information We Collect</h2>
@@ -1412,14 +1412,14 @@ h1{color:#1565C0}h2{color:#1976D2;margin-top:28px}footer{margin-top:40px;color:#
 <ul>
 <li>To provide access to course content assigned by your instructor.</li>
 <li>To track and display your learning progress.</li>
-<li>To transcribe and evaluate your ATC radio communications using AI services (OpenAI Whisper and GPT models). Audio is sent to these services solely for transcription/evaluation.</li>
+<li>To transcribe and evaluate your speaking practice using AI services: OpenAI (transcription and evaluation of radio calls), ElevenLabs (transcription in the ATC simulator and synthetic controller voices) and Microsoft Azure Speech (pronunciation scoring). Audio is sent to these services solely for transcription/evaluation and is not stored.</li>
 </ul>
 
 <h2>3. Data Sharing</h2>
-<p>We do not sell your data. We do not use advertising or tracking SDKs. Voice audio is shared with OpenAI solely to provide transcription and AI evaluation features. Your instructor (course administrator) can view your learning progress and login activity.</p>
+<p>We do not sell your data. We do not use advertising or tracking SDKs. Voice audio is shared with OpenAI, ElevenLabs and Microsoft Azure Speech solely to provide transcription, evaluation and pronunciation features. Your instructor (course administrator) can view your learning progress and login activity.</p>
 
 <h2>4. Data Retention and Deletion</h2>
-<p>Your data is retained while your access code is active. You can delete your account and all associated data at any time from the App: <strong>Profile &rarr; Eliminar Cuenta y Datos</strong>. This permanently removes your profile information, learning progress, test results, login history and device registration, and deactivates your access code.</p>
+<p>Your data is retained while your access code is active. You can delete your account and all associated data at any time from the App: <strong>Profile &rarr; Eliminar Cuenta y Datos</strong>. This permanently removes your profile information, learning progress, practice and test results, simulator history, login history and device registration, and deactivates your access code.</p>
 
 <h2>5. Children's Privacy</h2>
 <p>The App is intended for student pilots and aviation professionals. It is not directed at children under 13, and we do not knowingly collect data from children.</p>

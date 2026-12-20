@@ -1,0 +1,22 @@
+:root{--bg:#F7F9FC;--card:#FFFFFF;--text:#0F1B2D;--muted:#55657A;--line:#DDE4EE;--accent:#1565C0;--accentSoft:#E3EEFB}
+@media (prefers-color-scheme:dark){:root{--bg:#0B1220;--card:#131D30;--text:#F2F5FA;--muted:#9AA8BC;--line:#22304A;--accent:#7FB6FF;--accentSoft:#142443}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 16px 56px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.logo{width:44px;height:44px;border-radius:12px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:24px}
+h1{font-size:28px;line-height:1.2;margin:0}
+h2{font-size:20px;margin:32px 0 8px}
+h3{font-size:16px;margin:20px 0 4px}
+p,li{color:var(--text)}
+.muted{color:var(--muted)}
+a{color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:16px}
+.contact{background:var(--accentSoft);border-color:transparent}
+.contact a{font-weight:700;font-size:18px;word-break:break-all}
+nav{display:flex;flex-wrap:wrap;gap:8px 16px;margin:16px 0 0}
+details{border-top:1px solid var(--line);padding:12px 0}
+details:first-of-type{border-top:0}
+summary{cursor:pointer;font-weight:600}
+footer{margin-top:40px;color:var(--muted);font-size:14px}
+.lang{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin-top:28px}
