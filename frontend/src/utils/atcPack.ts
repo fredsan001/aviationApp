@@ -1,6 +1,7 @@
 // Offline airport packs for the ATC Trainer: FAA charts + scenario texts saved on the phone.
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
+import { File as FsFile } from 'expo-file-system';
 import { apiService, API_URL } from './api';
 
 const ROOT = `${FileSystem.documentDirectory || ''}atc_packs/`;
@@ -29,20 +30,23 @@ export async function downloadPack(icao: string, onProgress: (f: number) => void
   await FileSystem.makeDirectoryAsync(dir(icao), { intermediates: true }).catch(() => {});
   const total = Math.max(1, m.total_bytes);
   let done = 0;
+  onProgress(0.02);
   for (const c of m.charts) {
     const target = `${dir(icao)}${c.file}`;
     const info = await FileSystem.getInfoAsync(target);
-    if (!info.exists) {
-      // Download to a temp file and rename only when complete, so an interrupted download never looks finished
+    // a file of the wrong size (interrupted / older copy) is downloaded again
+    const ok = info.exists && (!c.bytes || (info as any).size === c.bytes);
+    if (!ok) {
+      // Current (non-legacy) download API, one shot, no progress events: the legacy resumable download closed
+      // the app on the phone. To a temp file renamed only when complete, so an interrupted download never looks finished.
       const tmp = `${target}.part`;
       await FileSystem.deleteAsync(tmp, { idempotent: true });
-      const dl = FileSystem.createDownloadResumable(`${API_URL}${c.url}`, tmp, {}, (p) => {
-        onProgress(Math.min(0.99, (done + p.totalBytesWritten) / total));
-      });
-      const res = await dl.downloadAsync();
-      if (!res || res.status !== 200) {
+      await FileSystem.deleteAsync(target, { idempotent: true });
+      try {
+        await FsFile.downloadFileAsync(`${API_URL}${c.url}`, new FsFile(tmp), { idempotent: true });
+      } catch (e) {
         await FileSystem.deleteAsync(tmp, { idempotent: true });
-        throw new Error(`download failed ${c.file}`);
+        throw new Error(`download failed ${c.file}: ${String((e as any)?.message || e)}`);
       }
       await FileSystem.moveAsync({ from: tmp, to: target });
     }
