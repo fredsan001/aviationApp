@@ -90,3 +90,7 @@ memory/test_credentials.md
 
 # App Review credentials (generated locally, never commit)
 apple-review/*.local.*
+
+# Local caches and uploaded media (videos live in object storage; never publish course media)
+frontend/.metro-cache/
+backend/uploads/
