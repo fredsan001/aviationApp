@@ -77,6 +77,10 @@ def stitch(base, z, lat, lon, dlon, dlat, out, quality=82):
                     filled += 1
             except Exception as e:  # noqa
                 print("tile miss", z, x, y, e)
+    # phones decode the whole image: keep it at most 2304 px on its longest side (bounds stay the same)
+    k = 2304 / max(img.size)
+    if k < 1:
+        img = img.resize((round(img.size[0] * k), round(img.size[1] * k)), Image.LANCZOS)
     img.save(os.path.join(HERE, out), quality=quality, optimize=True)
     bounds = {"north": y2lat(y0, z), "south": y2lat(y1 + 1, z), "west": x2lon(x0, z), "east": x2lon(x1 + 1, z)}
     print(out, img.size, "filled tiles", filled)

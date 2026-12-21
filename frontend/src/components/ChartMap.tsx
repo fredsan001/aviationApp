@@ -28,6 +28,7 @@ export interface CloseChart {
 }
 export interface ChartLayer {
   uri: string;
+  kind?: string;
   label: string;
   bounds: { north: number; south: number; west: number; east: number };
   min_zoom: number;
@@ -63,7 +64,9 @@ export default function ChartMap({ layers = [], aircraft, traffic = [], runways 
   const showChart = !!closeChart && zoom >= closeChart.minZoom - 0.25;
   const inView = (b: ChartLayer['bounds']) => viewLat <= b.north && viewLat >= b.south && viewLon >= b.west && viewLon <= b.east;
   // Offline FAA images (saved on the phone) for the current zoom; sharper ones stack on top
-  const activeLayers = layers.filter((l) => zoom >= l.min_zoom && zoom < l.max_zoom);
+  // (the aerial photo lies under the official airport diagram: not drawn while the diagram is shown, it would only
+  // cost memory - a big decoded image is what makes a phone close the app)
+  const activeLayers = layers.filter((l) => zoom >= l.min_zoom && zoom < l.max_zoom && !(showChart && l.kind === 'aerial'));
   const topLayer = [...activeLayers].reverse().find((l) => inView(l.bounds));
   const label = showChart
     ? `${closeChart!.label}${closeChart!.approx ? ' · alineación aprox.' : ''}`
