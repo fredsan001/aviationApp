@@ -44,6 +44,13 @@ export function describeLoginError(error: any): { title: string; message: string
       clearSaved: true,
     };
   }
+  if (status === 429) {
+    return {
+      title: 'Demasiados intentos',
+      message: 'Hiciste muchos intentos seguidos. Espera unos minutos e inténtalo de nuevo.',
+      clearSaved: false,
+    };
+  }
   if (status === 401 || status === 404) {
     return {
       title: 'Código no encontrado',

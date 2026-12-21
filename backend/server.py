@@ -32,6 +32,60 @@ UPLOADS_DIR.mkdir(exist_ok=True)
 # Create the main app without a prefix
 app = FastAPI()
 
+# ---------------- Usage limits (protects the paid AI/voice APIs and the code login) ----------------
+# In-memory sliding windows. Keys use the simulator session or the student code when the URL has one
+# (a whole flight school behind one Wi-Fi is not one user), otherwise the client IP. A global hourly
+# ceiling per group protects the OpenAI / ElevenLabs / Azure bill even if someone rotates IPs.
+import collections as _collections
+
+_RATE_RULES = [
+    # (group, method, path regex, key source, limit, window seconds)
+    ("login", "POST", re.compile(r"^/api/access-codes/(verify|change-own)$"), "ip", 30, 600),
+    ("session", "POST", re.compile(r"^/api/atc/trainer/sessions$"), "ip", 30, 600),
+    ("ai", "POST", re.compile(r"^/api/atc/trainer/sessions/([^/]+)/(transmit|radio-clip|advisory|nudge|clearance|finish|stat)$"), "g1", 300, 600),
+    ("ai", "POST", re.compile(r"^/api/path-sections/[^/]+/(?:pronunciation|audio-eval)/([^/]+)$"), "g1", 120, 600),
+    ("ai", "POST", re.compile(r"^/api/listening-test/evaluate/([^/]+)$"), "g1", 120, 600),
+    ("ai", "POST", re.compile(r"^/api/(transcribe-audio|atc/simulate|atc/evaluate|atc/trainer/stt|videos/[^/]+/translate-subtitles)$"), "ip", 200, 600),
+    ("tts", "GET", re.compile(r"^/api/(path/phrase-audio|atc/initial-contact/[^/]+|atc/trainer/sessions/[^/]+/atis)$"), "ip", 400, 600),
+]
+_RATE_GLOBAL = {"ai": 5000, "tts": 10000, "session": 1500}  # per hour, all clients together
+_rate_hits: dict = _collections.defaultdict(_collections.deque)
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for") or ""
+    return (fwd.split(",")[0].strip() or (request.client.host if request.client else "")) or "?"
+
+def _rate_take(key: str, limit: int, window: int, now: float) -> bool:
+    q = _rate_hits[key]
+    while q and now - q[0] > window:
+        q.popleft()
+    if len(q) >= limit:
+        return False
+    q.append(now)
+    return True
+
+@app.middleware("http")
+async def usage_limits(request: Request, call_next):
+    path, method = request.url.path, request.method
+    for group, m, rx, src, limit, window in _RATE_RULES:
+        if m != method:
+            continue
+        mo = rx.match(path)
+        if not mo:
+            continue
+        now = time.time()
+        who = mo.group(1).upper() if src == "g1" else _client_ip(request)
+        if not _rate_take(f"{group}|{who}", limit, window, now) or \
+                (group in _RATE_GLOBAL and not _rate_take(f"global|{group}", _RATE_GLOBAL[group], 3600, now)):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=429, headers={"Retry-After": "60"},
+                                content={"detail": "RATE_LIMIT: Demasiadas solicitudes seguidas. Espera unos minutos e inténtalo de nuevo."})
+        if len(_rate_hits) > 50000:  # forget idle keys
+            for k in [k for k, q in _rate_hits.items() if not q or now - q[-1] > 3600]:
+                _rate_hits.pop(k, None)
+        break
+    return await call_next(request)
+
 # Portable ffmpeg binary (bundled via imageio-ffmpeg, works after forks/deploys)
 import imageio_ffmpeg
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
@@ -3535,8 +3589,11 @@ app.include_router(atc_trainer.router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=["*"],
+    # Browsers only (the iOS/Android app is not subject to CORS): the Emergent web preview and
+    # production domains, local development, plus any origin listed in CORS_ORIGINS (comma separated).
+    allow_origins=[o.strip() for o in (os.environ.get("CORS_ORIGINS") or "").split(",") if o.strip()],
+    allow_origin_regex=r"^(https://([a-z0-9-]+\.)*(emergentagent\.com|emergent\.host|emergent\.sh)|http://(localhost|127\.0\.0\.1)(:\d+)?)$",
+    allow_credentials=False,  # no cookies are used; auth goes in headers
     allow_methods=["*"],
     allow_headers=["*"],
 )
