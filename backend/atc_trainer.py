@@ -1098,7 +1098,9 @@ async def radio_clip(session_id: str, req: ClipReq):
     ap = SCENARIOS[doc["scenario_id"]]["airport"]
     ac = next((f for f in FLEET if f["cs"] == req.cs), FLEET[0])
     try:
-        ctx = {"dir": arr_dir_words(ap, req.flavor or "full"), "ref_type": (req.ref_type or "")[:20], "ref_leg": (req.ref_leg or "")[:12]}
+        fl = (req.flavor or "full")[:20]
+        ctx = {"dir": arr_dir_words(ap, fl), "flavor": fl, "nm": req.dist_nm,
+               "ref_type": (req.ref_type or "")[:20], "ref_leg": (req.ref_leg or "")[:12]}
         lines = traffic_lines(ap, req.key, ac, req.give_way, _freq_words(ap["frequencies"].get("Ground", "")), ctx)
     except KeyError:
         raise HTTPException(status_code=400, detail="Unknown phase")

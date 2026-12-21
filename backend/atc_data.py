@@ -98,6 +98,9 @@ AIRPORTS = {
         "wx_spoken": "Wind one six zero at seven. Visibility one zero. Few clouds at four thousand. Temperature two two, dew point one one. Altimeter two niner niner five",
         "frequencies": {"ATIS": "118.450", "Ground": "121.700", "Tower": "119.300", "Approach": "134.200"},
         "center": {"lat": 34.2098, "lon": -118.4898},
+        # visual reporting points the inbound traffic may mention (by the compass sector it comes from)
+        "landmarks": {"north": "the Van Norman reservoir", "northeast": "Hansen Dam", "southeast": "Universal Studios",
+                      "south": "the Sepulveda Pass", "west": "Chatsworth Reservoir"},
         "runways": [],
         "charts": _charts("KVNY", [
             {"name": "kvny_ad", "file": "kvny_ad.png", "kind": "airport_diagram", "label": "Diagrama de aeropuerto FAA", "bounds": KVNY_AD_BOUNDS, "min_zoom": 14, "max_zoom": 99},
@@ -929,12 +932,34 @@ def arrival_variants(icao: str, towered: bool) -> dict:
     beta = (hdw + (135 if left else -135)) % 360
     s_pt = _off(arr[j], beta, 9.5, alt_ft=2500, spd_kt=110, hdg=int((beta + 180) % 360), label="10 mi (entrada 45)")
     off = j - 1
-    out["entry45"] = {"arr": [s_pt, arr[j]] + arr[j + 1:], "final": fin - off, "exit": ex - off}
+    out["entry45"] = {"arr": [s_pt, arr[j]] + arr[j + 1:], "final": fin - off, "exit": ex - off, "mid": 1}
     # Join the downwind from behind (along its line), coming from the opposite side of the airport
     b2 = (hdw + 180) % 360
     out["dwjoin"] = {"arr": [_off(arr[j], b2, 9.5, alt_ft=2500, spd_kt=110, hdg=int(hdw), label="10 mi (viento en cola)"), arr[j]] + arr[j + 1:],
-                     "final": fin - off, "exit": ex - off}
+                     "final": fin - off, "exit": ex - off, "mid": 1}
+    # Cross midfield from the side away from the pattern, then a teardrop onto the downwind (at or above pattern + 500)
+    ap = AIRPORTS[icao]
+    patt = ap["pattern_alt_ft"]
+    x_alt = int(round((patt + 500) / 100.0) * 100)
+    outward = (hdw + 90) % 360 if left else (hdw - 90) % 360
+    ctr = ap["center"]
+    jd = p["down"]
+    far = (outward + 180) % 360
+    xm = [_off(ctr, far, 9.5, alt_ft=x_alt + 500, spd_kt=110, hdg=int(outward), label="10 mi (cruce mitad de campo)"),
+          {"lat": ctr["lat"], "lon": ctr["lon"], "alt_ft": x_alt, "hdg": int(outward), "spd_kt": 100, "label": "Cruce mitad de campo"},
+          _off(_off(arr[jd], outward, 1.0), (hdw + 180) % 360, 1.0, alt_ft=patt, spd_kt=95, hdg=int((hdw + 180) % 360), label="Incorporación (lágrima)")]
+    sh = len(xm) - jd
+    out["crossmid"] = {"arr": xm + arr[jd:], "final": fin + sh, "exit": ex + sh, "mid": p.get("mid", 3) + sh}
     if towered:
+        # Base entry from the approach-end side: extended base leg (2 NM) -> base -> final
+        hb = _brg(arr[fin - 1], arr[fin])
+        rev = (hb + 180) % 360
+        diff = ((back - rev + 540) % 360) - 180
+        b0 = (rev + math.copysign(30, diff)) % 360
+        s_alt = int(round((patt + 700) / 500.0) * 500)
+        bpath = [_off(arr[fin - 1], b0, 9.5, alt_ft=s_alt, spd_kt=110, hdg=int((b0 + 180) % 360), label="10 mi (entrada a base)"),
+                 _off(arr[fin - 1], rev, 2.0, alt_ft=patt, spd_kt=95, hdg=int(hb), label="Base 2 mi")]
+        out["base"] = {"arr": bpath + arr[fin - 1:], "final": 3, "exit": ex - fin + 3}
         # Extended downwind: the base turn comes ~1.3 NM later
         e = _off(arr[j], hdw, 1.3, label="Viento en cola extendido")
         bp = _off(arr[fin - 1], hdw, 1.3, label="Base (extendida)")
@@ -950,9 +975,36 @@ def arrival_variants(icao: str, towered: bool) -> dict:
 _COMPASS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
 
 
+def _arr_path(ap: dict, flavor: str) -> list:
+    return arrival_variants(ap["icao"], ap["towered"]).get(flavor, {}).get("arr") or _PLAN_PATHS[ap["icao"]]["arr"]
+
+
 def arr_dir_words(ap: dict, flavor: str) -> str:
-    path = arrival_variants(ap["icao"], ap["towered"]).get(flavor, {}).get("arr") or _PLAN_PATHS[ap["icao"]]["arr"]
-    return _COMPASS[int(((_brg(ap["center"], path[0]) + 22.5) % 360) // 45)]
+    return _COMPASS[int(((_brg(ap["center"], _arr_path(ap, flavor)[0]) + 22.5) % 360) // 45)]
+
+
+_NUM = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen"]
+
+
+def alt_words(ft) -> str:
+    """2500 -> 'two thousand five hundred' (rounded to the hundred, as pilots say it)."""
+    ft = int(round(float(ft) / 100.0) * 100)
+    th, h = divmod(ft, 1000)
+    w = f"{_NUM[th]} thousand" if th else ""
+    if h:
+        w = (w + " " if w else "") + f"{_NUM[h // 100]} hundred"
+    return w or "zero"
+
+
+def arr_start_words(ap: dict, flavor: str, dist_nm=None) -> dict:
+    """What an inbound aircraft says on first contact: distance/direction (+ landmark), altitude, cross-midfield altitude."""
+    path = _arr_path(ap, flavor)
+    d = arr_dir_words(ap, flavor)
+    n = 10 if dist_nm is None else max(3, min(15, int(round(float(dist_nm)))))
+    return {"dir": d, "nm": _NUM[n], "alt": alt_words(path[0].get("alt_ft", 2500)),
+            "xalt": alt_words(path[1].get("alt_ft", 2300)) if flavor == "crossmid" and len(path) > 1 else "",
+            "lm": (ap.get("landmarks") or {}).get(d, "")}
 
 
 
@@ -983,6 +1035,10 @@ def traffic_plan(ap: dict) -> dict:
                                 ev("arr", ext["exit"] - 1, "arr_exit", tw), ev("in", 0, "arr_gnd", gd)]
         events["arr:spacing360"] = [ev("arr", 0, "arr_twr", tw), ev("arr", 1, "arr_360", tw), ev("arr", s360["mid"], "arr_mid", tw),
                                     ev("arr", s360["exit"] - 1, "arr_exit", tw), ev("in", 0, "arr_gnd", gd)]
+        xm, bs = V["crossmid"], V["base"]
+        if ap["class"] not in ("B", "C"):   # no overflying an airline airport at pattern altitude + 500
+            events["arr:crossmid"] = [ev("arr", 0, "arr_xmid", tw), ev("arr", xm["mid"], "arr_mid", tw), ev("arr", xm["exit"] - 1, "arr_exit", tw), ev("in", 0, "arr_gnd", gd)]
+        events["arr:base"] = [ev("arr", 0, "arr_base", tw), ev("arr", 1, "arr_base2", tw), ev("arr", bs["exit"] - 1, "arr_exit", tw), ev("in", 0, "arr_gnd", gd)]
         events["arr:follow"] = [ev("arr", 0, "arr_seq", tw), ev("arr", idx["mid"], "arr_mid", tw), ev("arr", idx["exit"], "arr_exit", tw), ev("in", 0, "arr_gnd", gd)]
     else:
         ct = "CTAF"
@@ -991,11 +1047,15 @@ def traffic_plan(ap: dict) -> dict:
         dj = V["dwjoin"]
         events["arr:dwjoin"] = [ev("arr", 0, "ctaf_in", ct), ev("arr", 1, "ctaf_down", ct), ev("arr", dj["final"] - 1, "ctaf_base", ct),
                                 ev("arr", dj["final"], "ctaf_final", ct), ev("in", 0, "ctaf_clear", ct)]
+        xm = V["crossmid"]
+        events["arr:crossmid"] = [ev("arr", 0, "ctaf_xmid", ct), ev("arr", 3, "ctaf_down", ct), ev("arr", xm["final"] - 1, "ctaf_base", ct),
+                                  ev("arr", xm["final"], "ctaf_final", ct), ev("in", 0, "ctaf_clear", ct)]
         events["arr:entry45"] = [ev("arr", 0, "ctaf_in45", ct), ev("arr", 1, "ctaf_down", ct), ev("arr", e45["final"] - 1, "ctaf_base", ct),
                                  ev("arr", e45["final"], "ctaf_final", ct), ev("in", 0, "ctaf_clear", ct)]
     return {**{k: p[k] for k in ("out", "dep", "arr", "in", "loop", "ovf", "final", "wait", "conflict")},
-            "td": p["final"] + 2, "down": p["down"], "fleet": FLEET, "events": events, "center": ap["center"],
-            "arr_variants": {k: {"arr": v["arr"], "final": v["final"], "exit": v["exit"]} for k, v in V.items()}}
+            "td": p["final"] + 2, "down": p["down"], "mid": p.get("mid", 3), "fleet": FLEET, "events": events, "center": ap["center"],
+            "arr_variants": {k: {"arr": v["arr"], "final": v["final"], "exit": v["exit"], **({"mid": v["mid"]} if "mid" in v else {})}
+                             for k, v in V.items()}}
 
 
 import random as _rnd  # noqa: E402
@@ -1003,7 +1063,12 @@ import random as _rnd  # noqa: E402
 
 def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str, ctx: Optional[dict] = None) -> list:
     ctx = ctx or {}
-    dirw = ctx.get("dir") or arr_dir_words(ap, "full")
+    fl = ctx.get("flavor") or "full"
+    st = arr_start_words(ap, fl, ctx.get("nm"))
+    dirw = ctx.get("dir") or st["dir"]
+    # first-contact position: "ten miles west" / "nine miles northeast, over Hansen Dam" (a landmark only now and then)
+    POS = f"{st['nm']} miles {dirw}" + (f", approaching {st['lm']}" if st["lm"] and _rnd.random() < 0.5 else "")
+    ALT, XALT = st["alt"], st["xalt"] or alt_words(ap["pattern_alt_ft"] + 500)
     A, R, L = ap["atc_name"], rwy_words(ap["runway"]), ap["atis_letter"]
     T, C = ac["type"], ac["words"]
     S = " ".join(C.split()[-2:])                      # abbreviated callsign after first contact
@@ -1052,9 +1117,13 @@ def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str, 
         "gnd_hold_out": [[(G, f"{T} {S}, hold position, give way to the aircraft taxiing in on {LANE}."), (P, f"Holding position, {S}.")]],
         "gnd_resume_out": [[(G, f"{T} {S}, continue taxi via {VIA}, hold short runway {R}."), (P, f"Continue via {VIA}, hold short {R}, {S}.")]],
         "twr_hold": [[(P, f"{A} Tower, {T} {C}, holding short runway {R}, ready for departure."),
-                      (G, f"{T} {S}, hold short runway {R}, traffic on final."), (P, f"Holding short {R}, {S}.")]],
+                      (G, f"{T} {S}, hold short runway {R}, traffic on final."), (P, f"Holding short {R}, {S}.")],
+                     [(P, f"{A} Tower, {T} {C}, ready for departure runway {R}."),
+                      (G, f"{T} {S}, hold short runway {R}, landing traffic."), (P, f"Holding short, {S}.")]],
         "twr_hold_dep": [[(P, f"{A} Tower, {T} {C}, holding short runway {R}, ready for departure."),
                           (G, f"{T} {S}, hold short runway {R}, number two, traffic departing."), (P, f"Holding short {R}, {S}.")]],
+        "twr_cancel_tko": [[(G, f"{T} {S}, hold position, cancel takeoff clearance, traffic on short final."), (P, f"Holding position, {S}.")],
+                           [(G, f"{T} {S}, takeoff clearance cancelled, hold short runway {R}, landing traffic."), (P, f"Holding short {R}, {S}.")]],
         "dep_twr_hw": [[(G, f"{T} {S}, wind {w}, runway {R}, cleared for takeoff."), (P, f"Cleared for takeoff runway {R}, {S}.")]],
         "dep_monitor": [[(G, f"{T} {S}, monitor Tower one one niner point three." if ap["icao"] == "KVNY" else f"{T} {S}, monitor Tower."),
                          (P, f"Monitor Tower, {S}.")]],
@@ -1074,18 +1143,51 @@ def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str, 
                       (P, f"Cleared for takeoff, {S}.")]],
         "dep_fca": ([[(G, f"{T} {S}, contact departure {depw}."), (P, f"Departure {depw}, {S}.")]] if bc else
                     [[(P, f"{A} Tower, {T} {S}, request frequency change."), (G, f"{T} {S}, frequency change approved."), (P, f"Good day, {S}.")]]),
-        "arr_twr": [[(P, f"{A} Tower, {T} {C}, ten miles {dirw}, two thousand five hundred, inbound for landing with information {L}."),
+        "arr_twr": [[(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, inbound for landing with information {L}."),
                      (G, f"{T} {S}, {A} Tower, enter {LP} downwind runway {R}, report midfield."),
                      (P, f"{LP_} downwind {R}, report midfield, {S}.")],
-                    [(P, f"Tower, {T} {C}, one zero miles, inbound full stop with {L}."),
-                     (G, f"{T} {S}, make {LP} traffic runway {R}, report midfield downwind."),
-                     (P, f"{LP_} traffic {R}, {S}.")]],
-        "arr_saya": [[(P, f"{A} Tower, {T} {C}, ten miles {dirw}, inbound with {L}."),
+                    [(P, f"{A} Tower, {T} {C}, {POS} at {ALT}, landing with {L}."),
+                     (G, f"{T} {S}, {A} Tower, make {LP} traffic runway {R}, report midfield downwind."),
+                     (P, f"{LP_} traffic {R}, report midfield, {S}.")],
+                    [(P, f"Tower, {T} {C}, {POS}, inbound full stop with {L}."),
+                     (G, f"{T} {S}, {A} Tower, enter {LP} downwind runway {R}, report midfield, wind {w}."),
+                     (P, f"{LP_} downwind {R}, report midfield, {S}.")],
+                    [(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, with information {L}, request full stop."),
+                     (G, f"{T} {S}, {A} Tower, proceed inbound, enter {LP} downwind runway {R}, report midfield."),
+                     (P, f"Enter {LP} downwind {R}, report midfield, {S}.")]],
+        "arr_saya": [[(P, f"{A} Tower, {T} {C}, {POS}, inbound with {L}."),
                       (G, "Station calling, you were blocked, say again."),
-                      (P, f"{A} Tower, {T} {C}, ten miles {dirw}, two thousand five hundred, inbound for landing with {L}."),
+                      (P, f"{A} Tower, {T} {C}, {st['nm']} miles {dirw}, {ALT}, inbound for landing with {L}."),
                       (G, f"{T} {S}, enter {LP} downwind runway {R}, report midfield."),
-                      (P, f"{LP_} downwind {R}, {S}.")]],
-        "arr_tg": [[(P, f"{A} Tower, {T} {C}, ten miles {dirw}, request closed traffic for touch and go's."),
+                      (P, f"{LP_} downwind {R}, {S}.")],
+                     [(P, f"{A} Tower, {T} {C}, {st['nm']} miles..."),
+                      (G, f"Aircraft calling {A} Tower, say again your callsign."),
+                      (P, f"{T} {C}, {POS}, {ALT}, landing with {L}."),
+                      (G, f"{T} {S}, make {LP} traffic runway {R}, report midfield."),
+                      (P, f"{LP_} traffic {R}, {S}.")]],
+        "arr_xmid": [[(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, inbound for landing with information {L}."),
+                      (G, f"{T} {S}, {A} Tower, cross midfield at or above {XALT}, enter {LP} downwind runway {R}, report midfield."),
+                      (P, f"Cross midfield at or above {XALT}, {LP} downwind {R}, {S}.")],
+                     [(P, f"{A} Tower, {T} {C}, {POS} at {ALT}, landing with {L}."),
+                      (G, f"{T} {S}, {A} Tower, cross over the field at or above {XALT}, join {LP} downwind runway {R}, report midfield."),
+                      (P, f"Over the field at or above {XALT}, join {LP} downwind {R}, {S}.")]],
+        "arr_base": [[(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, inbound for landing with information {L}."),
+                      (G, f"{T} {S}, {A} Tower, make {LP} base runway {R}, report two mile base."),
+                      (P, f"{LP_} base {R}, report two mile base, {S}.")],
+                     [(P, f"{A} Tower, {T} {C}, {POS}, with {L}, request {LP} base entry runway {R}."),
+                      (G, f"{T} {S}, {A} Tower, {LP} base approved runway {R}, report two mile base."),
+                      (P, f"{LP_} base, report two mile base, {S}.")]],
+        "arr_base2": [[(P, f"{A} Tower, {T} {S}, two mile {LP} base runway {R}."), (G, f"{T} {S}, runway {R}, cleared to land."),
+                       (P, f"Cleared to land {R}, {S}.")],
+                      [(P, f"{T} {S}, two mile base."), (G, f"{T} {S}, wind {w}, runway {R}, cleared to land."),
+                       (P, f"Cleared to land {R}, {S}.")]],
+        "arr_ext_dep": [[(G, f"{T} {S}, extend downwind, I'll call your base, traffic departing."), (P, f"Extend downwind, {S}.")],
+                        [(G, f"{T} {S}, extend your downwind for departing traffic, I'll call your base."), (P, f"Extending downwind, {S}.")],
+                        [(G, f"{T} {S}, extend downwind, I have a departure off runway {R} ahead of you, I'll call your base."),
+                         (P, f"Extending downwind, wait for your call, {S}.")]],
+        "arr_base_now": [[(G, f"{T} {S}, turn base now, runway {R}, cleared to land."), (P, f"Turning base, cleared to land, {S}.")],
+                         [(G, f"{T} {S}, turn base now, departing traffic is airborne."), (P, f"Turning base, {S}.")]],
+        "arr_tg": [[(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, request closed traffic for touch and go's."),
                     (G, f"{T} {S}, enter left downwind runway {R}, report midfield."),
                     (P, f"Left downwind {R}, {S}.")]],
         "arr_option": [[(P, f"{T} {S}, midfield left downwind."), (G, f"{T} {S}, runway {R}, cleared for the option."), (P, f"Cleared for the option {R}, {S}.")]],
@@ -1096,24 +1198,27 @@ def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str, 
         "arr_ga": [[(G, f"{T} {S}, go around, runway not clear."), (P, f"Going around, {S}."),
                     (G, f"{T} {S}, make {LP} traffic, reenter downwind runway {R}.")]],
         "arr_ga2": [[(P, f"{T} {S}, {LP} downwind again."), (G, f"{T} {S}, runway {R}, cleared to land."), (P, f"Cleared to land, {S}.")]],
-        "arr_si": [[(P, f"{A} Tower, {T} {C}, ten miles {dirw}, inbound straight-in runway {R} with information {L}."),
+        "arr_si": [[(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, inbound straight-in runway {R} with information {L}."),
                     (G, f"{T} {S}, {A} Tower, make straight-in runway {R}, report three mile final, wind {w}."),
                     (P, f"Straight-in {R}, report three mile final, {S}.")]],
         "arr_si3": [[(P, f"{A} Tower, {T} {S}, three mile final runway {R}."), (G, f"{T} {S}, runway {R}, cleared to land, wind {w}."),
                      (P, f"Cleared to land {R}, {S}.")]],
-        "arr_45": [[(P, f"{A} Tower, {T} {C}, ten miles {dirw}, inbound for landing with information {L}."),
+        "arr_45": [[(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, inbound for landing with information {L}."),
                     (G, f"{T} {S}, {A} Tower, make a forty five entry to {LP} downwind runway {R}, report midfield."),
-                    (P, f"Forty five to {LP} downwind {R}, report midfield, {S}.")]],
+                    (P, f"Forty five to {LP} downwind {R}, report midfield, {S}.")],
+                   [(P, f"{A} Tower, {T} {C}, {POS} at {ALT}, landing with {L}."),
+                    (G, f"{T} {S}, {A} Tower, enter {LP} downwind runway {R} on the forty five, report midfield."),
+                    (P, f"Forty five entry, {LP} downwind {R}, {S}.")]],
         "arr_ext": [[(P, f"{A} Tower, {T} {S}, midfield {LP} downwind."), (G, f"{T} {S}, extend your downwind, I'll call your base."),
                      (P, f"Extending downwind, {S}.")]],
         "arr_ext2": [[(G, f"{T} {S}, turn base now, runway {R}, cleared to land."), (P, f"Turning base, cleared to land {R}, {S}.")]],
         "arr_360": [[(G, f"{T} {S}, make a left three sixty for spacing, report midfield downwind."),
                      (P, f"Left three sixty, report midfield downwind, {S}.")]],
-        "arr_seq": [[(P, f"{A} Tower, {T} {C}, ten miles {dirw}, inbound for landing with information {L}."),
+        "arr_seq": [[(P, f"{A} Tower, {T} {C}, {POS}, {ALT}, inbound for landing with information {L}."),
                      (G, f"{T} {S}, {A} Tower, number two, follow the {ctx.get('ref_type') or 'traffic'} "
                          f"{('on ' + ctx['ref_leg']) if ctx.get('ref_leg') else 'ahead'}, report traffic in sight."),
                      (P, f"Traffic in sight, will follow, {S}.")]],
-        "ctaf_si": [[(P, f"{t}, {T} {C}, ten miles {dirw}, inbound straight-in runway {R}, {A}.")]],
+        "ctaf_si": [[(P, f"{t}, {T} {C}, {POS}, inbound straight-in runway {R}, {A}.")]],
         "arr_exit": [[(G, f"{T} {S}, turn {XT} at {x}, contact Ground {gnd_words}."), (P, f"{XT.capitalize()} at {x}, Ground {gnd_words}, {S}.")],
                      [(G, f"{T} {S}, turn off when able, contact Ground {gnd_words}."), (P, f"Ground {gnd_words}, {S}.")]],
         "arr_gnd": [[(P, f"{A} Ground, {T} {C}, clear of runway {R} at {x}, taxi to parking."),
@@ -1131,6 +1236,7 @@ def traffic_lines(ap: dict, key: str, ac: dict, give_way: bool, gnd_words: str, 
         "ctaf_dep": [[(P, f"{t}, {T} {C}, departing runway {R}, departing the area to the west, {A}.")]],
         "ctaf_wait": [[(P, f"{t}, {T} {C}, holding short runway {R}, will wait for the traffic on long final, {A}.")]],
         "ctaf_in": [[(P, f"{t}, {T} {C}, ten miles south, inbound for landing, will enter left downwind runway {R}, {A}.")]],
+        "ctaf_xmid": [[(P, f"{t}, {T} {C}, {POS}, will cross midfield at {XALT} for {LP} downwind runway {R}, {A}.")]],
         "ctaf_in45": [[(P, f"{t}, {T} {C}, eight miles northeast, will enter on the forty five for left downwind runway {R}, {A}.")]],
         "ctaf_down": [[(P, f"{t}, {T} {S}, left downwind runway {R}, {A}.")]],
         "ctaf_follow": [[(P, f"{t}, {T} {S}, left downwind runway {R}, I have the Skyhawk on base in sight, I'll follow him, {A}.")]],

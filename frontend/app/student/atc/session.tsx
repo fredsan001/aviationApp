@@ -8,7 +8,7 @@ import { apiService } from '../../../src/utils/api';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
-import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, arrivalClear, legOf, planOf, rampFree as rampIsFree, runwayForStudent, runwayFreeForAI, landingForStudent, cumDist, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
+import { preparePlan, newAgent, stepAgents, studentQueueCap, arrivalState, arrivalClear, pickArrival, legOf, planOf, rampFree as rampIsFree, runwayForStudent, runwayFreeForAI, landingForStudent, cumDist, Agent, TrafficEvent } from '../../../src/utils/atcTraffic';
 
 const C = { bg: '#0A0E14', card: '#121823', border: '#1E2A3A', atc: '#2196F3', pilot: '#00BCD4', instr: '#FF9800', green: '#4CAF50', red: '#F44336', text: '#E8EEF5', dim: '#8A99AD', traffic: '#B39DDB' };
 
@@ -305,7 +305,7 @@ export default function Session() {
     if (stale()) return;
     // One-off calls (give way / resume / hold short): only while still true, and never long after the fact
     if (!ev.hold && ev.idx === undefined && ev.at !== undefined && Date.now() - ev.at > 20000) return;
-    if (/^twr_hold/.test(ev.key)) {
+    if (/^twr_(hold|cancel)/.test(ev.key)) {
       const cur = agentsRef.current.find((a) => a.id === ev.agent.id);
       if (!cur || cur.stage !== 'hold' || cur.fired.includes('hold:h')) return;   // it has been cleared (or left) meanwhile
     }
@@ -372,6 +372,8 @@ export default function Session() {
     const maxN = ({ low: 2, medium: 3, high: 6 } as any)[level] || 2;
     const gap: [number, number] = ({ low: [90, 120], medium: [45, 60], high: [15, 25] } as any)[level] || [90, 120];
     let lastFlavor = '';
+    let lastArrSector: number | null = null;
+    let lastArrFlavor = '';
     const pick = (plan: any, kind: string) => {
       const opts = Object.keys(plan.events).filter((k) => k.startsWith(kind + ':') && k !== lastFlavor
         && !(kind === 'arr' && k === 'arr:follow' && !followLeader(plan)));
@@ -396,7 +398,15 @@ export default function Session() {
         (planRef.current as any).seeded = true;
         // Situations already in progress when the session starts
         const seeds = [newAgent(plan, 'dep', free[0], plan.d.out[plan.d.out.length - 1] * 0.45, true, pick(plan, 'dep'))];
-        if (level !== 'low' && free[1]) seeds.push(newAgent(plan, 'arr', free[1], plan.d.arr[plan.d.arr.length - 1] * 0.3, true, plan.events['arr:full'] ? 'full' : pick(plan, 'arr')));
+        if (level !== 'low' && free[1]) {
+          // already inbound when the session starts, from any direction (not always the standard entry)
+          const sp = pickArrival(plan, null, '', (f) => f !== 'follow');
+          const fl = sp?.flavor || 'full';
+          const P = planOf(plan, { kind: 'arr', flavor: fl });
+          const total = P.d.arr[P.d.arr.length - 1];
+          if (sp) { lastArrSector = sp.sector; lastArrFlavor = fl; }
+          seeds.push(newAgent(plan, 'arr', free[1], Math.min(total * 0.3, (P.d.arr[1] ?? total) * 0.7), true, fl));
+        }
         if (level === 'high' && free[2]) seeds.push(newAgent(plan, 'ovf', free[2], 0, false, pick(plan, 'ovf')));
         agentsRef.current = seeds;
       } else if (now >= nextSpawn && agentsRef.current.length < maxN && free.length) {
@@ -408,18 +418,24 @@ export default function Session() {
         const rampFree = rampIsFree(agentsRef.current, plan) && (ss === null || (ss < 5 && !atisDone) || ss > 90);
         const depStart = ss !== null && ss < 5 ? 100 : 0;
         // Arrival entry/flavour first: it needs to fit behind everything already inbound (different entries have different lengths)
+        // Inbound traffic comes from a different direction each time; if that entry does not fit in the sequence,
+        // another one is tried (any direction) before giving up
         let arrFl: string = 'full';
+        let arrSec: number | null = null;
         const arrFree = (() => {
           if (agentsRef.current.some((a) => a.stage === 'arr' && a.s < 4000)) return false;
-          arrFl = pick(plan, 'arr');
-          if (!arrivalClear(agentsRef.current, plan, arrFl, studentRemRef.current)) arrFl = 'full';
-          return arrivalClear(agentsRef.current, plan, arrFl, studentRemRef.current);
+          const sp = pickArrival(plan, lastArrSector, lastArrFlavor, (f) => (f !== 'follow' || !!followLeader(plan))
+            && arrivalClear(agentsRef.current, plan, f, studentRemRef.current));
+          if (!sp) return false;
+          arrFl = sp.flavor; arrSec = sp.sector;
+          return true;
         })();
         const ovfOk = level !== 'low' && !agentsRef.current.some((a) => a.kind === 'ovf');
         const kind = nextKind === 'ovf' && ovfOk ? 'ovf' : nextKind === 'dep' && rampFree ? 'dep' : arrFree ? 'arr' : rampFree ? 'dep' : null;
         if (kind) {
           const na = newAgent(plan, kind, free[Math.floor(Math.random() * free.length)], kind === 'dep' ? depStart : 0, false, kind === 'arr' ? arrFl : pick(plan, kind));
           if (kind === 'arr' && arrFl === 'follow') na.ref = followLeader(plan)?.cs;
+          if (kind === 'arr') { lastArrSector = arrSec; lastArrFlavor = arrFl; }
           agentsRef.current = [...agentsRef.current, na];
           nextKind = kind === 'dep' ? 'arr' : kind === 'arr' ? (Math.random() < 0.3 ? 'ovf' : 'dep') : 'dep';
         }
@@ -428,7 +444,7 @@ export default function Session() {
       // A student still parked at the ramp does not block the taxiway (only once moving)
       const sS = studentSRef.current !== null && studentSRef.current < 5 ? null : studentSRef.current;
       const r = stepAgents(agentsRef.current, plan, BASE_SPEED * (commActive() ? 1 : timeScale), now, sS, studentRwyRef.current,
-        studentOccRef.current, studentRemRef.current);
+        studentOccRef.current, studentRemRef.current, /departure/.test(sc.id || '') && pendingClearRef.current && heldRef.current);
       agentsRef.current = r.agents;
       r.events.forEach((e) => onTrafficEvent(e));
       setTrafficAc(r.agents);
