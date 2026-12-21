@@ -1,4 +1,4 @@
-# App Review — AeroEnglish 1.0.7
+# App Review — AeroEnglish 1.2.5
 
 Texto listo para pegar en App Store Connect. Reemplaza `<DEMO_CODE>` y `<REVIEW_PASSWORD>` con los
 valores de `apple-review/credenciales-revision.local.txt` (archivo local, no está en GitHub).
@@ -11,7 +11,7 @@ valores de `apple-review/credenciales-revision.local.txt` (archivo local, no est
 ## Notes (inglés)
 
 ```
-Thank you for reviewing AeroEnglish. Changes in 1.0.7:
+Thank you for reviewing AeroEnglish. Changes in 1.2.5:
 
 1. Background audio (2.5.4): the app no longer declares the "audio" background mode.
    Audio and video now pause when the app goes to the background.
@@ -43,7 +43,7 @@ Profile -> "Eliminar Cuenta y Datos".
 
 ## Respuestas de modelo de negocio (2.1b) — revisar antes de enviar
 
-Lo que muestra el código (versión 1.0.7):
+Lo que muestra el código (versión 1.2.5):
 
 - La app **no vende nada**: no hay In-App Purchase, ni Stripe (la librería aparece en
   `requirements.txt` pero no se usa), ni enlaces o botones para pagar.

@@ -94,4 +94,4 @@ Sugerencia de capturas: 1) Pantalla de inicio, 2) Biblioteca de videos, 3) Repro
 - [ ] Notas de review con código AEROREVIEW pegadas
 - [ ] Probar en TestFlight: login (códigos demo de `apple-review/`), video, micrófono del simulador
 
-> Versión 1.0.7: notas de revisión y cuentas demo actualizadas en `apple-review/notas-app-review.md`.
+> Versión 1.2.5: notas de revisión y cuentas demo actualizadas en `apple-review/notas-app-review.md`.
