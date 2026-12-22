@@ -36,7 +36,8 @@ VOICES = {
     "p4": "TX3LPaxmHKxFdv7VOQHJ",        # Liam
     "p5": "pqHfZKP75CvOlQylNhV4",        # Bill
 }
-# Controller voices. One is used for a whole session (every position), and it changes from one session to the next.
+# Controller voices. A path practice keeps one from start to finish; in the ATC trainer each frequency has its own
+# (position_controller). They rotate from one session to the next.
 CONTROLLERS = {
     "brian": "nPczCjzI2devNBz1zQrb",
     "roger": "CwhRBWXzGAHq8TQ4Fs17",
@@ -68,6 +69,15 @@ def next_controller(last: Optional[str]) -> str:
     """Controller for a new session: the one after the last session's (random when there is none)."""
     names = list(CONTROLLERS)
     return names[(names.index(last) + 1) % len(names)] if last in names else random.choice(names)
+
+
+def position_controller(ctrl: Optional[str], facility: str) -> str:
+    """ATC trainer: each frequency is a different person. The session's voice works Ground; Tower and
+    Approach/Departure/Clearance get the other two, so the voice always changes at a handoff."""
+    f = (facility or "").lower()
+    step = 0 if "ground" in f else (2 if any(w in f for w in ("approach", "departure", "clearance", "delivery")) else 1)
+    names = list(CONTROLLERS)
+    return names[(names.index(controller_name(ctrl)) + step) % len(names)]
 
 
 def voice_for_facility(facility: str, ctrl: Optional[str] = None) -> str:

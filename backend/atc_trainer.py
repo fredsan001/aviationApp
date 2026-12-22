@@ -446,7 +446,7 @@ async def create_session(req: CreateSessionReq):
     done_before = await _db.atc_attempts_v2.count_documents({"access_code": req.access_code.upper()})
     level = req.traffic_level if req.traffic_level in ("none", "low", "medium", "high") else _suggest_level(done_before)
 
-    # One controller voice for the whole session, different from the student's previous session
+    # Controller voices rotate: this session's Ground is not the same person as in the student's previous session
     last = await _db.atc_sessions_v2.find_one({"access_code": req.access_code.upper()}, sort=[("created_at", -1)])
 
     doc = {
@@ -554,7 +554,7 @@ async def get_traffic(session_id: str, frequency: str, chain: bool = False, sile
     for p in picks:
         a, ms = (None, 0)
         if voice_enabled() and not silent:
-            a, ms = await run_in_threadpool(atc_radio.exchange, p["lines"], facility, p["voice"], ctrl=doc.get("controller_voice"))
+            a, ms = await run_in_threadpool(atc_radio.exchange, p["lines"], facility, p["voice"], ctrl=_ctrl(doc, facility))
         ms = ms or atc_radio.estimate_ms(p["lines"])
         audio_parts.append({"audio_base64": a, "duration_ms": ms, "cs": p["cs"]})
         total_ms += ms
@@ -564,6 +564,19 @@ async def get_traffic(session_id: str, frequency: str, chain: bool = False, sile
                                        if any(w in t for _, t in p["lines"])), "Cessna")})
     return {"lines": out_lines, "clips": audio_parts, "audio_base64": audio_parts[0]["audio_base64"],
             "duration_ms": total_ms, "facility": facility, "aircraft": aircraft}
+
+
+def _ctrl(doc: dict, facility: str) -> str:
+    """Controller voice working that frequency in this session (always the same one)."""
+    return atc_radio.position_controller(doc.get("controller_voice"), facility)
+
+
+def _on_air_facility(doc: dict) -> str:
+    """Station the pilot is hearing: after a handoff it is still the previous one until the radio is retuned."""
+    if doc.get("prev_facility") and doc.get("prev_frequency") and doc.get("tuned_frequency") \
+            and _freq_equal(doc["tuned_frequency"], doc["prev_frequency"]):
+        return doc["prev_facility"]
+    return doc["active_facility"]
 
 
 def _station_name(ap: dict, key: str) -> str:
@@ -648,7 +661,7 @@ async def transmit(session_id: str, req: TransmitReq):
                         f"contact {exp_short} on {_freq_words(doc['active_frequency'])}.")
             transcript.append({"role": "atc", "text": atc_text, "ts": datetime.utcnow().isoformat(), "facility": station})
             if voice_enabled():
-                audio, ms = await run_in_threadpool(atc_radio.speak, atc_text, station, "atc", doc.get("radio_realism", True), doc.get("controller_voice"))
+                audio, ms = await run_in_threadpool(atc_radio.speak, atc_text, station, "atc", doc.get("radio_realism", True), _ctrl(doc, station))
         if doc["mode"] == "guided":
             why = (f"Llamaste en la frecuencia de {station} ({tuned}), por eso te redirigió. " if other
                    else f"En {tuned} no hay ninguna estación, por eso nadie respondió. ")
@@ -869,7 +882,7 @@ async def transmit(session_id: str, req: TransmitReq):
         sb = f"{acft} {doc['callsign_phonetic']}, standby."
         sb_audio, sb_ms = (None, 0)
         if voice_enabled():
-            sb_audio, sb_ms = await run_in_threadpool(atc_radio.speak, sb, facility, "atc", doc.get("radio_realism", True), doc.get("controller_voice"))
+            sb_audio, sb_ms = await run_in_threadpool(atc_radio.speak, sb, facility, "atc", doc.get("radio_realism", True), _ctrl(doc, facility))
         standby = {"text": sb, "audio_base64": sb_audio, "duration_ms": sb_ms or 1800, "delay_ms": random.randint(5000, 10000)}
 
     # Append to transcript
@@ -883,7 +896,7 @@ async def transmit(session_id: str, req: TransmitReq):
 
     audio, ms = (None, 0)
     if atc_text and voice_enabled():
-        audio, ms = await run_in_threadpool(atc_radio.speak, atc_text, facility, "atc", doc.get("radio_realism", True), doc.get("controller_voice"))
+        audio, ms = await run_in_threadpool(atc_radio.speak, atc_text, facility, "atc", doc.get("radio_realism", True), _ctrl(doc, facility))
 
     # Controller handoff ("contact tower on 119.3") moves the expected frequency for the next call
     handoff = None if s.get("ctaf") else _detect_handoff(atc_text, ap)
@@ -967,10 +980,10 @@ async def traffic_advisory(session_id: str, req: AdvisoryReq):
     acft = doc["aircraft_type"].split()[0]
     text = (f"{acft} {doc['callsign_phonetic']}, traffic {clock_w} o'clock, {miles_w} mile{'s' if miles > 1 else ''}, "
             f"{direction}bound, a {t.get('type') or 'Cessna'} at {_alt_words(t.get('alt') or 0)}.")
-    facility = doc["active_facility"]
+    facility = _on_air_facility(doc)
     audio, ms = (None, 0)
     if voice_enabled():
-        audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True), doc.get("controller_voice"))
+        audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True), _ctrl(doc, facility))
     line = {"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility}
     await _db.atc_sessions_v2.update_one(
         {"id": session_id},
@@ -994,10 +1007,10 @@ async def nudge(session_id: str, req: NudgeReq):
         text = f"{cs}, I say again, {req.repeat_text.split(',', 1)[-1].strip()}"
     else:
         text = f"{cs}, did you copy?"
-    facility = doc["active_facility"]
+    facility = _on_air_facility(doc)
     audio, ms = (None, 0)
     if voice_enabled():
-        audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True), doc.get("controller_voice"))
+        audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True), _ctrl(doc, facility))
     line = {"role": "atc", "text": text, "ts": datetime.utcnow().isoformat(), "facility": facility, "nudge": req.level}
     await _db.atc_sessions_v2.update_one({"id": session_id}, {"$push": {"transcript": line},
                                                              "$inc": {"radio_stats.unanswered": 1}})
@@ -1036,7 +1049,7 @@ async def clearance(session_id: str, req: Optional[ClearanceReq] = None):
     facility = doc["active_facility"]
     audio, ms = (None, 0)
     if voice_enabled():
-        audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True), doc.get("controller_voice"))
+        audio, ms = await run_in_threadpool(atc_radio.speak, text, facility, "atc", doc.get("radio_realism", True), _ctrl(doc, facility))
     return {"atc": text, "audio_base64": audio, "duration_ms": ms or atc_radio.estimate_ms([("atc", text)]), "facility": facility}
 
 
@@ -1114,7 +1127,7 @@ async def radio_clip(session_id: str, req: ClipReq):
     audio, ms = (None, 0)
     if voice_enabled() and doc.get("traffic_level") != "none":
         audio, ms = await run_in_threadpool(atc_radio.exchange, lines, facility, ac["voice"], req.dist_nm, req.cross,
-                                            doc.get("controller_voice"))
+                                            _ctrl(doc, facility))
     return {"lines": [{"who": w, "text": t} for w, t in lines], "audio_base64": audio,
             "duration_ms": ms or atc_radio.estimate_ms(lines), "facility": facility, "cs": ac["cs"]}
 
