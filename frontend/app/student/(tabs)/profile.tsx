@@ -16,6 +16,8 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { router } from 'expo-router';
 import { useAppStore } from '../../../src/store/appStore';
 import { apiService } from '../../../src/utils/api';
+import { useTutorial } from '../../../src/tutorial/store';
+import { tutorialRef, useTutorialScroll } from '../../../src/tutorial/targets';
 import { videoCache } from '../../../src/utils/videoCache';
 import * as SecureStore from 'expo-secure-store';
 
@@ -31,6 +33,13 @@ export default function ProfileScreen() {
   const [changeCodeError, setChangeCodeError] = useState('');
   const [cacheSize, setCacheSize] = useState(0);
   const [clearingCache, setClearingCache] = useState(false);
+  const profileScroll = useTutorialScroll('/student/profile');
+
+  // The tutorial goes over the screens, so the help window closes first
+  const replayTutorial = () => {
+    setHelpModalVisible(false);
+    setTimeout(() => useTutorial.getState().replay(), 400);
+  };
 
   useEffect(() => {
     loadHelpContent();
@@ -252,7 +261,7 @@ export default function ProfileScreen() {
     {
       icon: 'help-circle',
       title: 'Ayuda',
-      subtitle: 'Información y guías',
+      subtitle: 'Tutorial de la app e información',
       color: '#2196F3',
       onPress: showHelp,
     },
@@ -267,7 +276,7 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <ScrollView style={styles.scrollView}>
+      <ScrollView {...profileScroll} style={styles.scrollView}>
         {/* Profile Header */}
         <View style={styles.profileHeader}>
           <View style={styles.avatarContainer}>
@@ -353,6 +362,7 @@ export default function ProfileScreen() {
           {menuItems.map((item, index) => (
             <TouchableOpacity
               key={index}
+              ref={item.title === 'Ayuda' ? tutorialRef('profile-help') : undefined}
               style={styles.menuItem}
               onPress={item.onPress}
               activeOpacity={0.7}
@@ -472,6 +482,10 @@ export default function ProfileScreen() {
               </TouchableOpacity>
             </View>
             
+            <TouchableOpacity style={styles.tutorialBtn} onPress={replayTutorial} testID="replay-tutorial" activeOpacity={0.85}>
+              <Ionicons name="play-circle" size={22} color="#1A1204" />
+              <Text style={styles.tutorialBtnText}>Ver el tutorial de la app</Text>
+            </TouchableOpacity>
             <ScrollView style={styles.helpScrollView}>
               {helpContent ? (
                 <Text style={styles.helpText}>{helpContent}</Text>
@@ -805,6 +819,22 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 20,
     fontWeight: '600',
+  },
+  tutorialBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 50,
+    marginHorizontal: 20,
+    marginTop: 16,
+    borderRadius: 12,
+    backgroundColor: '#F5A524',
+  },
+  tutorialBtnText: {
+    color: '#1A1204',
+    fontSize: 16,
+    fontWeight: '700',
   },
   helpScrollView: {
     padding: 20,

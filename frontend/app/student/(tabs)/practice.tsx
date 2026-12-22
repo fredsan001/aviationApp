@@ -17,6 +17,8 @@ import { useAudioRecorder, RecordingPresets, AudioModule, setAudioModeAsync, cre
 import { useFocusEffect, router } from 'expo-router';
 import { useAppStore } from '../../../src/store/appStore';
 import { apiService } from '../../../src/utils/api';
+import { useTutorialStep } from '../../../src/tutorial/store';
+import { tutorialRef, useTutorialScroll } from '../../../src/tutorial/targets';
 
 // ============== Types ==============
 
@@ -35,6 +37,8 @@ type PracticeMode = 'menu' | 'listening';
 // ============== Main Component ==============
 
 export default function PracticeScreen() {
+  const tutorialStep = useTutorialStep();
+  const menuScroll = useTutorialScroll('/student/practice');
   const [mode, setMode] = useState<PracticeMode>('menu');
   const [loading, setLoading] = useState(false);
   
@@ -54,6 +58,11 @@ export default function PracticeScreen() {
   
   const { accessCode } = useAppStore();
   const soundRef = useRef<AudioPlayer | null>(null);
+
+  // Tutorial: its steps are explained on the menu
+  useEffect(() => {
+    if (tutorialStep === 'evaluate' || tutorialStep === 'trainer' || tutorialStep === 'classes') setMode('menu');
+  }, [tutorialStep]);
 
   useEffect(() => {
     setupAudio();
@@ -310,7 +319,7 @@ export default function PracticeScreen() {
   // Main Menu Screen
   const renderMenu = () => (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.menuContent}>
+      <ScrollView {...menuScroll} style={styles.scrollView} contentContainerStyle={styles.menuContent}>
         <View style={styles.header}>
           <View style={styles.headerIcon}>
             <Ionicons name="school" size={40} color="#2196F3" />
@@ -323,6 +332,7 @@ export default function PracticeScreen() {
 
         {/* NEW: ATC Trainer Card */}
         <TouchableOpacity
+          ref={tutorialRef('practice-trainer')}
           style={[styles.modeCard, { borderWidth: 1, borderColor: '#2196F3' }]}
           onPress={() => router.push('/student/atc')}
           activeOpacity={0.8}
@@ -345,6 +355,7 @@ export default function PracticeScreen() {
 
         {/* Exercises of the path lessons (replaces the classic ATC simulator) */}
         <TouchableOpacity
+          ref={tutorialRef('practice-classes')}
           style={styles.modeCard}
           onPress={() => router.push('/student/path-practice' as any)}
           activeOpacity={0.8}
@@ -368,6 +379,7 @@ export default function PracticeScreen() {
 
         {/* Listening Test Card */}
         <TouchableOpacity
+          ref={tutorialRef('practice-listening')}
           style={styles.modeCard}
           onPress={() => {
             setMode('listening');

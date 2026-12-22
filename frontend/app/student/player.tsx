@@ -17,6 +17,8 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import { setAudioModeAsync } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
+import { useTutorialStep } from '../../src/tutorial/store';
+import { tutorialRef } from '../../src/tutorial/targets';
 import { videoCache } from '../../src/utils/videoCache';
 import { Video, Subtitle } from '../../src/types';
 
@@ -126,6 +128,8 @@ export default function VideoPlayer() {
   const [autoRepeat, setAutoRepeat] = useState(true);
   
   const { accessCode } = useAppStore();
+  const tutorialStep = useTutorialStep();
+  const segmentsRef = useRef<any>(null);
   const isWeb = Platform.OS === 'web';
 
   const autoRepeatRef = useRef(autoRepeat);
@@ -240,10 +244,26 @@ export default function VideoPlayer() {
   // Auto-play when video is ready
   useEffect(() => {
     if (autoPlayReady && !videoLoading && !videoError) {
+      if (tutorialStep) { setAutoPlayReady(false); return; } // the tutorial explains the controls in silence
       togglePlay();
       setAutoPlayReady(false);
     }
   }, [autoPlayReady, videoLoading, videoError]);
+
+  // Tutorial: the controls show what each step says (only on screen: the video stays paused)
+  useEffect(() => {
+    const subs = video?.subtitles || [];
+    const line = subs[Math.min(2, subs.length - 1)];
+    if (tutorialStep === 'slow') { setPlaybackRate(0.5); setShowSubtitles(true); setSelectedSegment(null); }
+    else if (tutorialStep === 'voice') { setPlaybackRate(0.75); setShowSubtitles(true); setSelectedSegment(line || null); }
+    else if (tutorialStep === 'fast') { setPlaybackRate(1.0); setShowSubtitles(false); setSelectedSegment(null); }
+    else return;
+    if (line && !videoLoading) {
+      seekTo(line.start_time + 0.1);
+      const i = subs.indexOf(line);
+      segmentsRef.current?.scrollTo({ x: Math.max(0, i * 212 - 80), animated: false });
+    }
+  }, [tutorialStep, video, videoLoading]);
 
   const fetchVideo = async () => {
     try {
@@ -498,7 +518,7 @@ export default function VideoPlayer() {
         </View>
 
         {/* Video Player */}
-        <View style={styles.videoWrapper}>
+        <View ref={tutorialRef('player-video')} collapsable={false} style={styles.videoWrapper}>
           <View style={styles.videoContainer}>
             {isWeb ? (
               <WebVideoPlayer
@@ -513,7 +533,7 @@ export default function VideoPlayer() {
                   setVideoError('Error al cargar el video');
                 }}
                 onEnded={markAsWatched}
-                autoPlay={true}
+                autoPlay={!tutorialStep}
               />
             ) : (
               <VideoView
@@ -611,6 +631,7 @@ export default function VideoPlayer() {
           </TouchableOpacity>
         </View>
 
+        <View ref={tutorialRef('player-controls')} collapsable={false}>
         {/* Speed Controls - Compact */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Velocidad</Text>
@@ -662,6 +683,7 @@ export default function VideoPlayer() {
             </TouchableOpacity>
           </View>
         </View>
+        </View>
 
         {/* Segments - Tap to repeat */}
         {video.subtitles.length > 0 && (
@@ -674,10 +696,11 @@ export default function VideoPlayer() {
                 </TouchableOpacity>
               )}
             </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subtitleScroll}>
+            <ScrollView ref={segmentsRef} horizontal showsHorizontalScrollIndicator={false} style={styles.subtitleScroll}>
               {video.subtitles.map((subtitle) => (
                 <TouchableOpacity
                   key={subtitle.id}
+                  ref={selectedSegment?.id === subtitle.id ? tutorialRef('player-segment') : undefined}
                   style={[
                     styles.subtitleChip, 
                     currentSubtitle?.id === subtitle.id && styles.subtitleChipCurrent,

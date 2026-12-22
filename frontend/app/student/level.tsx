@@ -6,6 +6,8 @@ import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
 import { P, PathSection, LevelStep, levelSteps } from '../../src/utils/pathLevels';
+import { useTutorialAutoStart } from '../../src/tutorial/store';
+import { tutorialRef, useTutorialScroll } from '../../src/tutorial/targets';
 
 const STEP_ICON: Record<string, any> = {
   intro: 'school-outline',
@@ -42,6 +44,8 @@ export default function LevelScreen() {
 
   const index = sections.findIndex((s) => s.id === id);
   const level = sections[index];
+  const scroll = useTutorialScroll('/student/level');
+  useTutorialAutoStart('level', !loading && !!level, { pass: level?.pass_score });
 
   if (loading) {
     return <View style={styles.center}><ActivityIndicator size="large" color={P.amber} /></View>;
@@ -105,6 +109,7 @@ export default function LevelScreen() {
       </View>
 
       <ScrollView
+        {...scroll}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={P.amber} />}
       >
@@ -122,6 +127,7 @@ export default function LevelScreen() {
         {steps.map((st, i) => (
           <View key={st.key}>
             <TouchableOpacity
+              ref={tutorialRef(`level-step-${st.key}`)}
               activeOpacity={st.state === 'lock' ? 1 : 0.8}
               onPress={() => runStep(st)}
               style={[styles.step, st.state === 'now' && { borderColor: P.amber }]}

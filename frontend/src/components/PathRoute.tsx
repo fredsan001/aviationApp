@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Alert, Platform } from 'react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { router } from 'expo-router';
+import { tutorialRef } from '../tutorial/targets';
 import { P, PathSection, pathSummary, levelProgress } from '../utils/pathLevels';
 
 interface Props {
@@ -55,7 +56,7 @@ export default function PathRoute({ sections, refreshing, onRefresh }: Props) {
           const last = i === sections.length - 1;
           const pct = Math.round(levelProgress(s) * 100);
           return (
-            <TouchableOpacity key={s.id} style={styles.row} activeOpacity={0.8} onPress={() => openLevel(s, i)}>
+            <TouchableOpacity key={s.id} ref={i === sum.currentIndex ? tutorialRef('path-level') : undefined} style={styles.row} activeOpacity={0.8} onPress={() => openLevel(s, i)}>
               <View style={styles.rail}>
                 <View style={[
                   styles.dot,

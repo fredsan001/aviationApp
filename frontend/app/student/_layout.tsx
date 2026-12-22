@@ -1,8 +1,11 @@
 import React from 'react';
+import { View } from 'react-native';
 import { Stack } from 'expo-router';
+import TutorialOverlay from '../../src/tutorial/TutorialOverlay';
 
 export default function StudentLayout() {
   return (
+    <View style={{ flex: 1, backgroundColor: '#121212' }}>
     <Stack
       screenOptions={{
         headerStyle: {
@@ -61,5 +64,8 @@ export default function StudentLayout() {
       <Stack.Screen name="atc/debrief" options={{ headerShown: false }} />
       <Stack.Screen name="atc/history" options={{ headerShown: false }} />
     </Stack>
+    {/* First-time tutorial, drawn over every student screen */}
+    <TutorialOverlay />
+    </View>
   );
 }

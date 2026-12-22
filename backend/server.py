@@ -1436,6 +1436,29 @@ async def delete_student_account(access_code: str):
     )
     return {"message": "Account and all associated data deleted"}
 
+# ------------ In-app tutorial ------------
+
+TUTORIALS = ("tour", "level", "sim")
+
+@api_router.get("/student/{access_code}/tutorials")
+async def get_seen_tutorials(access_code: str):
+    """Guides this student already saw. Kept on the account, so they do not come back on a new phone."""
+    code = await find_access_code(access_code)
+    if not code:
+        raise HTTPException(status_code=404, detail="Access code not found")
+    seen = code.get("tutorials_seen") or {}
+    return {"seen": [t for t in TUTORIALS if seen.get(t)]}
+
+@api_router.post("/student/{access_code}/tutorials/{name}")
+async def mark_tutorial_seen(access_code: str, name: str):
+    if name not in TUTORIALS:
+        raise HTTPException(status_code=404, detail="Unknown tutorial")
+    code = await find_access_code(access_code)
+    if not code:
+        raise HTTPException(status_code=404, detail="Access code not found")
+    await db.access_codes.update_one({"id": code["id"]}, {"$set": {f"tutorials_seen.{name}": datetime.utcnow()}})
+    return {"ok": True}
+
 # ------------ Public Legal Pages (App Store requirement) ------------
 
 PRIVACY_POLICY_HTML = """<!DOCTYPE html>

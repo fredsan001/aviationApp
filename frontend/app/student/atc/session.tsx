@@ -5,6 +5,8 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { router, useLocalSearchParams, Stack } from 'expo-router';
 import { useAudioRecorder, RecordingPresets, setAudioModeAsync, createAudioPlayer, AudioPlayer } from 'expo-audio';
 import { apiService } from '../../../src/utils/api';
+import { useTutorialAutoStart, useTutorialStep } from '../../../src/tutorial/store';
+import { tutorialRef } from '../../../src/tutorial/targets';
 import ChartMap from '../../../src/components/ChartMap';
 import { getPack, chartUri } from '../../../src/utils/atcPack';
 import { routeTimes, routeAt, distAt } from '../../../src/utils/atcRoute';
@@ -144,6 +146,26 @@ export default function Session() {
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKbVisible(false));
     return () => { show.remove(); hide.remove(); };
   }, []);
+
+  // ---------- first-time guide: the session waits while it is being read
+  const guideStep = useTutorialStep();
+  const guideOpen = !!guideStep;
+  useTutorialAutoStart('sim', !loading && !!sc && !!session, { guided: session?.mode === 'guided', ctaf: !!sc?.ctaf, voice: !isWeb && voiceEnabled });
+  const guidePaused = useRef(false);
+  useEffect(() => {
+    if (guideOpen && !guidePaused.current) {
+      if (!pausedRef.current) { guidePaused.current = true; pauseRadio(); setPaused(true); }
+      setCardMin(false);
+    } else if (!guideOpen && guidePaused.current) {
+      guidePaused.current = false;
+      setPanel('map');
+      resumeRadio(); setPaused(false);
+      lastAct.current = Date.now();
+    }
+  }, [guideOpen]);
+  useEffect(() => {
+    if (guideStep) setPanel(guideStep === 'sim-radio' ? 'radio' : 'map');
+  }, [guideStep]);
 
   // ---------- clock + aircraft movement (frozen while paused)
   useEffect(() => {
@@ -915,7 +937,7 @@ export default function Session() {
           <Text style={styles.stepPillText}>Paso {stepIdx + 1}/{objectives.length} · ver instrucción</Text>
         </TouchableOpacity>
       ) : (
-        <View testID="atc-step-card" style={styles.stepCard}>
+        <View ref={tutorialRef('sim-step')} collapsable={false} testID="atc-step-card" style={styles.stepCard}>
           <View style={styles.stepNum}><Text style={styles.stepNumText}>{stepIdx + 1}</Text></View>
           <View style={{ flex: 1 }}>
             <Text style={styles.stepTitle} numberOfLines={1}>{activeObj.title}{activeObj.status === 'needs_correction' ? ' · corrige' : ''}</Text>
@@ -929,7 +951,7 @@ export default function Session() {
 
       <View style={{ flex: 1 }}>
         {/* Map stays mounted (hidden) on other tabs so zoom/pan are preserved */}
-        <View style={[styles.mapWrap, panel !== 'map' && { display: 'none' }]}>
+        <View ref={tutorialRef('sim-map')} collapsable={false} style={[styles.mapWrap, panel !== 'map' && { display: 'none' }]}>
           <ChartMap
             layers={layers}
             aircraft={{ lat: g.lat, lon: g.lon, hdg: g.hdg }}
@@ -974,7 +996,7 @@ export default function Session() {
 
         {panel === 'radio' && (
           <ScrollView contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-            <View style={styles.radioPanel}>
+            <View ref={tutorialRef('sim-radio')} collapsable={false} style={styles.radioPanel}>
               <Text style={styles.panelLabel}>COM1</Text>
               <View style={styles.freqRow}>
                 <View style={[styles.freqBox, isBusy && { borderWidth: 1, borderColor: C.red }]}>
@@ -1052,7 +1074,7 @@ export default function Session() {
       ) : null}
 
       {/* PTT / text input */}
-      <View style={styles.inputBar}>
+      <View ref={tutorialRef('sim-input')} collapsable={false} style={styles.inputBar}>
         {(textMode || !canVoice) ? (
           <>
             {canVoice && (

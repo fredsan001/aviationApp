@@ -16,6 +16,8 @@ import { VideoView, useVideoPlayer, VideoPlayer } from 'expo-video';
 import { setAudioModeAsync } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
+import { useTutorialStep } from '../../src/tutorial/store';
+import { tutorialRef } from '../../src/tutorial/targets';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const VIDEO_HEIGHT = SCREEN_HEIGHT * 0.65;
@@ -75,6 +77,7 @@ const ReviewVideoItem = ({ videoUrl, videoId, isActive, isPlaying, isAutoMode, o
 };
 
 export default function ReviewScreen() {
+  const tutorialStep = useTutorialStep();
   const { accessCode } = useAppStore();
   const [videos, setVideos] = useState<WatchedVideo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -256,7 +259,7 @@ export default function ReviewScreen() {
         </View>
       </View>
 
-      {videos.length === 0 ? (
+      {videos.length === 0 && tutorialStep !== 'daily' ? (
         <View style={styles.emptyContainer}>
           <Ionicons name="play-circle-outline" size={80} color="#444" />
           <Text style={styles.emptyTitle}>Sin videos vistos</Text>
@@ -267,7 +270,7 @@ export default function ReviewScreen() {
       ) : (
         <>
           {/* Control Panel */}
-          <View style={styles.controlPanel}>
+          <View ref={tutorialRef('review-panel')} collapsable={false} style={styles.controlPanel}>
             <View style={styles.selectorsRow}>
               <View style={styles.repeatSelector}>
                 <Text style={styles.repeatLabel}>Orden:</Text>

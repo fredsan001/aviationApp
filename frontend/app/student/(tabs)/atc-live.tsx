@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { router, useFocusEffect } from 'expo-router';
 import { apiService } from '../../../src/utils/api';
+import { tutorialRef, useTutorialScroll } from '../../../src/tutorial/targets';
 import { LIVE_FEEDS, LiveFeed, getTypeColor, getTypeLabel, trainerFeeds } from '../../../src/utils/liveFeeds';
 
 export default function ATCLiveScreen() {
@@ -20,6 +21,8 @@ export default function ATCLiveScreen() {
   useFocusEffect(useCallback(() => {
     apiService.atcTrainerAirports().then((a) => setTraining(trainerFeeds(a))).catch(() => {});
   }, []));
+
+  const liveScroll = useTutorialScroll('/student/atc-live');
 
   const filteredFeeds = selectedType
     ? LIVE_FEEDS.filter(feed => feed.type === selectedType)
@@ -32,9 +35,10 @@ export default function ATCLiveScreen() {
 
   const types = ['tower', 'approach', 'center', 'ground'] as const;
 
-  const renderFeed = (feed: LiveFeed) => (
+  const renderFeed = (feed: LiveFeed, index: number) => (
     <TouchableOpacity
       key={feed.id}
+      ref={index === 0 && (feed.icao || !training.length) ? tutorialRef('live-feed') : undefined}
       testID={`live-feed-${feed.id}`}
       style={styles.feedCard}
       onPress={() => handleOpenFeed(feed)}
@@ -74,7 +78,7 @@ export default function ATCLiveScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['bottom']}>
-      <ScrollView style={styles.scrollView}>
+      <ScrollView {...liveScroll} style={styles.scrollView}>
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerIcon}>

@@ -373,6 +373,14 @@ export const apiService = {
     });
     return response.data;
   },
+  // In-app tutorial: guides already seen by this student
+  getSeenTutorials: async (accessCode: string): Promise<string[]> => {
+    const response = await api.get(`/student/${encodeURIComponent(accessCode)}/tutorials`, { timeout: 10000 });
+    return response.data.seen || [];
+  },
+  markTutorialSeen: async (accessCode: string, name: string) => {
+    await api.post(`/student/${encodeURIComponent(accessCode)}/tutorials/${name}`);
+  },
   // With radio: sounds like the ATC simulator (real controller pace); without radio: slow and clear
   getPhraseAudioUrl: (text: string, facility: string = 'ground', radio: boolean = true, voice: string = '') =>
     `${API_URL}/api/path/phrase-audio?text=${encodeURIComponent(text)}&facility=${encodeURIComponent(facility)}&radio=${radio ? 1 : 0}&voice=${voice}`,

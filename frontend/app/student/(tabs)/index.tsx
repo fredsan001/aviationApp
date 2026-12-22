@@ -19,6 +19,8 @@ import { apiService } from '../../../src/utils/api';
 import { videoCache, CacheStatus } from '../../../src/utils/videoCache';
 import { Video, Category } from '../../../src/types';
 import PathRoute from '../../../src/components/PathRoute';
+import { useTutorial, useTutorialAutoStart, useTutorialStep } from '../../../src/tutorial/store';
+import { tutorialRef, useTutorialScroll } from '../../../src/tutorial/targets';
 
 interface VideoWithProgress extends Video {
   watched_count?: number;
@@ -49,6 +51,19 @@ export default function StudentVideos() {
   });
   
   const { clientName, accessCode, membershipDaysLeft } = useAppStore();
+
+  // Tutorial: opens by itself the first time, and this screen shows what each step explains
+  const tutorialStep = useTutorialStep();
+  const setDemoVideo = useTutorial((s) => s.setDemoVideo);
+  const listScroll = useTutorialScroll('/student');
+  useTutorialAutoStart('tour', !loading);
+  useEffect(() => {
+    if (tutorialStep === 'path') setViewMode('path');
+    else if (tutorialStep === 'welcome' || tutorialStep === 'videos' || tutorialStep === 'ready' || tutorialStep === 'review' || tutorialStep === 'routine') {
+      setViewMode('all');
+      setSelectedCategory(null);
+    }
+  }, [tutorialStep]);
 
   // Offline video cache: subscribe to status, sync on mount and on app foreground
   useEffect(() => {
@@ -166,6 +181,10 @@ export default function StudentVideos() {
             ready_for_evaluation: progressData.get(v.id)?.ready_for_evaluation || false
           }));
         setVideos(videosWithProgress);
+        if (!selectedCategory) {
+          const withSubtitles = videosWithProgress.find((v: VideoWithProgress) => (v.subtitle_count ?? v.subtitles?.length ?? 0) > 0);
+          setDemoVideo((withSubtitles || videosWithProgress[0])?.id ?? null);
+        }
       }
     } catch (error) {
       console.error('Error fetching data:', error);
@@ -225,7 +244,8 @@ export default function StudentVideos() {
     
     const thumbnailUrl = apiService.getVideoThumbnailUrl(item.id);
     const isWatched = watchedVideoIds.has(item.id) || (item.watched_count && item.watched_count > 0);
-    const isReady = item.ready_for_evaluation || progressMap.get(item.id)?.ready_for_evaluation;
+    const isReady = item.ready_for_evaluation || progressMap.get(item.id)?.ready_for_evaluation
+      || (index === 0 && tutorialStep === 'ready'); // tutorial: shown ticked, nothing is saved
     const isSaved = cachedIdSet.has(item.id);
     const isDownloading = cacheStatus.downloadingId === item.id;
     
@@ -261,6 +281,7 @@ export default function StudentVideos() {
 
     return (
       <TouchableOpacity
+        ref={index === 0 ? tutorialRef('home-video') : undefined}
         style={[styles.videoCard, isLocked && styles.videoCardLocked]}
         onPress={handlePress}
         activeOpacity={isLocked ? 0.9 : 0.8}
@@ -320,6 +341,7 @@ export default function StudentVideos() {
                   </View>
                 ) : null}</View>
               <TouchableOpacity
+                ref={index === 0 ? tutorialRef('home-ready') : undefined}
                 style={[styles.readyCheckbox, isReady && styles.readyCheckboxActive]}
                 onPress={(e) => {
                   e.stopPropagation();
@@ -376,7 +398,7 @@ export default function StudentVideos() {
       )}
 
       {/* View Mode Selector */}
-      <View style={styles.viewModeContainer}>
+      <View ref={tutorialRef('home-mode')} collapsable={false} style={styles.viewModeContainer}>
         <TouchableOpacity
           style={[styles.viewModeButton, viewMode === 'all' && styles.viewModeButtonActive]}
           onPress={() => setViewMode('all')}
@@ -494,8 +516,9 @@ export default function StudentVideos() {
       )}
 
       {/* Review Button - Only in "All" mode when there are watched videos */}
-      {viewMode === 'all' && watchedVideoIds.size > 0 && (
+      {viewMode === 'all' && (watchedVideoIds.size > 0 || tutorialStep === 'review') && (
         <TouchableOpacity
+          ref={tutorialRef('home-review')}
           style={styles.reviewButton}
           onPress={() => router.push('/student/review')}
         >
@@ -529,6 +552,7 @@ export default function StudentVideos() {
         </View>
       ) : (
       <FlatList
+        {...listScroll}
         data={displayedVideos.filter(v => v && v.id)}
         renderItem={renderVideo}
         keyExtractor={(item) => item?.id || Math.random().toString()}
