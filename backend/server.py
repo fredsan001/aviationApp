@@ -3166,7 +3166,7 @@ def _phrase_audio(text: str, facility: str, radio: bool, pace: str = "clear", wh
         if pace == "real":
             role = "atis" if facility == "atis" else ("p1" if who == "pilot" else "atc")
             vid = ar.VOICES["atis"] if role == "atis" else (ar.VOICES["p1"] if role == "p1" else ar.voice_for_facility(facility, ctrl))
-            sp = ar.SPEED.get(role, 1.0)
+            sp = ar.pace(role)
             raw = ar._tts(text, vid, sp)
             if not raw:
                 return None

@@ -43,14 +43,21 @@ CONTROLLERS = {
     "sarah": "EXAVITQu4vr4xnSDxMaL",
 }
 MODEL = "eleven_multilingual_v2"
-SPEED = {"atc": 1.60, "pilot": 1.30, "atis": 0.95,
+SPEED = {"atc": 1.50, "pilot": 1.30, "atis": 0.95,
          "p1": 1.25, "p2": 1.35, "p3": 1.45, "p4": 1.30, "p5": 1.40}
+ATC_SPEED_VAR = 0.12  # each controller transmission is a little faster or slower, like a real one
 TTS_MAX_SPEED = 1.2  # ElevenLabs limit; the rest is applied with ffmpeg atempo
 
 
 def eleven_key() -> Optional[str]:
     k = os.getenv("ELEVENLABS_API_KEY", "").strip()
     return k or None
+
+
+def pace(role: str) -> float:
+    """Speaking speed of one transmission."""
+    sp = SPEED.get(role, 1.0)
+    return sp + random.uniform(-ATC_SPEED_VAR, ATC_SPEED_VAR) if role == "atc" else sp
 
 
 def controller_name(ctrl: Optional[str]) -> str:
@@ -229,7 +236,7 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True, ctrl:
     """Single transmission -> (base64 mp3, duration ms)."""
     try:
         vid = VOICES["atis"] if role == "atis" else voice_for_facility(facility, ctrl)
-        sp = SPEED.get(role, 1.0)
+        sp = pace(role)
         raw = _tts(text, vid, sp)
         if not raw:
             return None, 0
@@ -253,7 +260,7 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
         for who, text in lines:
             key = "atc" if who == "atc" else voice
             vid = voice_for_facility(facility, ctrl) if who == "atc" else VOICES.get(voice, VOICES["p1"])
-            sp = SPEED.get(key, 1.0)
+            sp = pace(key)
             raw = _tts(text, vid, sp)
             if not raw:
                 return None
