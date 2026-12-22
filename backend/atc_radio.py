@@ -8,6 +8,7 @@ import base64
 import hashlib
 import logging
 import os
+import random
 import subprocess
 import tempfile
 import wave
@@ -28,15 +29,18 @@ CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "atc_cache"
 os.makedirs(CACHE_DIR, exist_ok=True)
 
 VOICES = {
-    "ground": "TxGEqnHWrfWFTfGW9XjX",    # Josh
-    "tower": "pNInz6obpgDQGcFmaJgB",     # Adam
-    "approach": "onwK4e9ZLuTAKqWW03F9",  # Daniel
     "atis": "21m00Tcm4TlvDq8ikWAM",      # Rachel
     "p1": "ErXwobaYiN019PkySvjV",        # Antoni
     "p2": "VR6AewLTigWG4xSOukaG",        # Arnold
     "p3": "yoZ06aMxZJJ28mfd3POQ",        # Sam
     "p4": "TX3LPaxmHKxFdv7VOQHJ",        # Liam
     "p5": "pqHfZKP75CvOlQylNhV4",        # Bill
+}
+# Controller voices. One is used for a whole session (every position), and it changes from one session to the next.
+CONTROLLERS = {
+    "brian": "nPczCjzI2devNBz1zQrb",
+    "roger": "CwhRBWXzGAHq8TQ4Fs17",
+    "sarah": "EXAVITQu4vr4xnSDxMaL",
 }
 MODEL = "eleven_multilingual_v2"
 SPEED = {"atc": 1.60, "pilot": 1.30, "atis": 0.95,
@@ -49,15 +53,21 @@ def eleven_key() -> Optional[str]:
     return k or None
 
 
-def voice_for_facility(facility: str) -> str:
+def controller_name(ctrl: Optional[str]) -> str:
+    return ctrl if ctrl in CONTROLLERS else next(iter(CONTROLLERS))
+
+
+def next_controller(last: Optional[str]) -> str:
+    """Controller for a new session: the one after the last session's (random when there is none)."""
+    names = list(CONTROLLERS)
+    return names[(names.index(last) + 1) % len(names)] if last in names else random.choice(names)
+
+
+def voice_for_facility(facility: str, ctrl: Optional[str] = None) -> str:
     f = (facility or "").lower()
-    if "ground" in f:
-        return VOICES["ground"]
     if "atis" in f or "asos" in f or "awos" in f:
         return VOICES["atis"]
-    if "approach" in f or "departure" in f or "clearance" in f or "delivery" in f:
-        return VOICES["approach"]
-    return VOICES["tower"]
+    return CONTROLLERS[controller_name(ctrl)]
 
 
 # ---------------------------------------------------------------- codec
@@ -215,10 +225,10 @@ def _cached(key: str, fn):
     return data
 
 
-def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tuple[Optional[str], int]:
+def speak(text: str, facility: str, role: str = "atc", radio: bool = True, ctrl: Optional[str] = None) -> Tuple[Optional[str], int]:
     """Single transmission -> (base64 mp3, duration ms)."""
     try:
-        vid = VOICES["atis"] if role == "atis" else voice_for_facility(facility)
+        vid = VOICES["atis"] if role == "atis" else voice_for_facility(facility, ctrl)
         sp = SPEED.get(role, 1.0)
         raw = _tts(text, vid, sp)
         if not raw:
@@ -235,14 +245,14 @@ def speak(text: str, facility: str, role: str = "atc", radio: bool = True) -> Tu
 
 
 def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dist_nm: Optional[float] = None,
-             cross: bool = False) -> Tuple[Optional[str], int]:
+             cross: bool = False, ctrl: Optional[str] = None) -> Tuple[Optional[str], int]:
     """Ambient exchange (several keyed transmissions). Cached on disk by content."""
     def build():
         rng = np.random.default_rng()
         parts = []
         for who, text in lines:
             key = "atc" if who == "atc" else voice
-            vid = voice_for_facility(facility) if who == "atc" else VOICES.get(voice, VOICES["p1"])
+            vid = voice_for_facility(facility, ctrl) if who == "atc" else VOICES.get(voice, VOICES["p1"])
             sp = SPEED.get(key, 1.0)
             raw = _tts(text, vid, sp)
             if not raw:
@@ -254,7 +264,7 @@ def exchange(lines: List[Tuple[str, str]], facility: str, voice: str = "p1", dis
         return _encode(np.concatenate(parts[:-1]))
     try:
         db = "x" if dist_nm is None else str(min(3, int(dist_nm // 3)))
-        mp3 = _cached(f"v5|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
+        mp3 = _cached(f"v6|{controller_name(ctrl)}|{db}|{int(cross)}|" + voice + "|" + facility + "|" + "||".join(f"{w}:{t}" for w, t in lines), build)
         if not mp3:
             return None, 0
         return base64.b64encode(mp3).decode(), int(len(_decode(mp3)) / SR * 1000)

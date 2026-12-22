@@ -3157,14 +3157,15 @@ async def generate_section_phrases(section_id: str):
     await db.path_sections.update_one({"id": section_id}, {"$set": {"phrases": phrases}})
     return {"phrases": phrases}
 
-def _phrase_audio(text: str, facility: str, radio: bool, pace: str = "clear", who: str = "atc") -> Optional[bytes]:
+def _phrase_audio(text: str, facility: str, radio: bool, pace: str = "clear", who: str = "atc",
+                  ctrl: Optional[str] = None) -> Optional[bytes]:
     """'real': exactly like the ATC simulator (controller speed + VHF radio chain; a pilot voice for who=pilot).
     'clear': slow and clear, to study the phrase."""
     import atc_radio as ar
     def build():
         if pace == "real":
             role = "atis" if facility == "atis" else ("p1" if who == "pilot" else "atc")
-            vid = ar.VOICES["atis"] if role == "atis" else (ar.VOICES["p1"] if role == "p1" else ar.voice_for_facility(facility))
+            vid = ar.VOICES["atis"] if role == "atis" else (ar.VOICES["p1"] if role == "p1" else ar.voice_for_facility(facility, ctrl))
             sp = ar.SPEED.get(role, 1.0)
             raw = ar._tts(text, vid, sp)
             if not raw:
@@ -3173,7 +3174,7 @@ def _phrase_audio(text: str, facility: str, radio: bool, pace: str = "clear", wh
             if radio:
                 data = ar.radioize(data, controller=role == "atc", dist_nm=3.0 if role == "p1" else None)
             return ar._encode(data)
-        vid = ar.VOICES["atis"] if facility == "atis" else ar.voice_for_facility(facility)
+        vid = ar.VOICES["atis"] if facility == "atis" else ar.voice_for_facility(facility, ctrl)
         raw = ar._tts(text, vid, 1.0)
         if not raw:
             return None
@@ -3181,32 +3182,32 @@ def _phrase_audio(text: str, facility: str, radio: bool, pace: str = "clear", wh
         if radio:
             data = ar.radioize(data, controller=facility != "atis")
         return ar._encode(data)
-    key = f"phrase1|{int(radio)}|{facility}|{text}" if pace != "real" else f"phrase2|real|{int(radio)}|{who}|{facility}|{text}"
-    return ar._cached(key, build)
+    return ar._cached(f"phrase3|{ar.controller_name(ctrl)}|{pace}|{int(radio)}|{who}|{facility}|{text}", build)
 
 @api_router.get("/path/phrase-audio")
-async def path_phrase_audio(text: str, facility: str = "ground", radio: int = 1, pace: str = "", who: str = "atc"):
+async def path_phrase_audio(text: str, facility: str = "ground", radio: int = 1, pace: str = "", who: str = "atc",
+                            voice: str = ""):
     """TTS of a lesson phrase, cached on disk. With the radio effect it sounds like the ATC simulator (real controller
-    pace) unless pace=clear; without it, slow and clear."""
+    pace) unless pace=clear; without it, slow and clear. voice = controller of this practice (brian, roger, sarah)."""
     text = text.strip()
     if not text or len(text) > 300:
         raise HTTPException(status_code=422, detail="Texto inválido")
     fac = facility if facility in PHRASE_FACILITIES else "ground"
     pace = pace if pace in ("real", "clear") else ("real" if radio else "clear")
-    mp3 = await run_in_threadpool(_phrase_audio, text, fac, bool(radio), pace, "pilot" if who == "pilot" else "atc")
+    mp3 = await run_in_threadpool(_phrase_audio, text, fac, bool(radio), pace, "pilot" if who == "pilot" else "atc", voice)
     if not mp3:
         raise HTTPException(status_code=503, detail="Audio no disponible")
     return Response(content=mp3, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 @api_router.get("/path/exchange-audio")
-async def path_exchange_audio(atc: str, pilot: str, facility: str = "ground"):
+async def path_exchange_audio(atc: str, pilot: str, facility: str = "ground", voice: str = ""):
     """Controller instruction + pilot readback as two keyed transmissions, as heard in the ATC simulator."""
     import atc_radio as ar
     atc, pilot = atc.strip(), pilot.strip()
     if not atc or not pilot or len(atc) > 300 or len(pilot) > 300:
         raise HTTPException(status_code=422, detail="Texto inválido")
     fac = facility if facility in PHRASE_FACILITIES else "ground"
-    b64, _ = await run_in_threadpool(ar.exchange, [("atc", atc), ("pilot", pilot)], fac, "p1", 3.0)
+    b64, _ = await run_in_threadpool(ar.exchange, [("atc", atc), ("pilot", pilot)], fac, "p1", 3.0, False, voice)
     if not b64:
         raise HTTPException(status_code=503, detail="Audio no disponible")
     return Response(content=base64.b64decode(b64), media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})

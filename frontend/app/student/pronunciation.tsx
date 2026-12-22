@@ -13,6 +13,7 @@ import {
 } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
+import { nextControllerVoice } from '../../src/utils/controllerVoice';
 import { P, FACILITY_LABEL } from '../../src/utils/pathLevels';
 
 interface Phrase { id: string; en: string; es: string; facility: string; best: number | null }
@@ -55,6 +56,7 @@ export default function PronunciationScreen() {
 
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const player = useRef<AudioPlayer | null>(null);
+  const [voice] = useState(nextControllerVoice); // one controller voice for the whole practice
   const tick = useRef<any>(null);
   const startedAt = useRef(0);
 
@@ -96,7 +98,7 @@ export default function PronunciationScreen() {
       p.play();
     } catch {}
   };
-  const say = (text: string, rate = 1, facility = 'ground') => play(apiService.getPhraseAudioUrl(text, facility, false), rate);
+  const say = (text: string, rate = 1, facility = 'ground') => play(apiService.getPhraseAudioUrl(text, facility, false, voice), rate);
 
   // ---------- recording ----------
   const startRec = async () => {

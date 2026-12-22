@@ -6,6 +6,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
+import { nextControllerVoice } from '../../src/utils/controllerVoice';
 import { P, PathSection, PathPhrase, FACILITY_LABEL } from '../../src/utils/pathLevels';
 
 type Mode = 'learn' | 'quiz';
@@ -58,6 +59,7 @@ export default function PhrasesScreen() {
   const [playing, setPlaying] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const playerRef = useRef<AudioPlayer | null>(null);
+  const [voice] = useState(nextControllerVoice); // one controller voice for the whole practice
   const learnedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -94,7 +96,7 @@ export default function PhrasesScreen() {
     if (!text && !uri) return;
     try {
       playerRef.current?.remove();
-      const p = createAudioPlayer({ uri: uri || apiService.getPhraseAudioUrl(text, facility, radio) });
+      const p = createAudioPlayer({ uri: uri || apiService.getPhraseAudioUrl(text, facility, radio, voice) });
       playerRef.current = p;
       setPlaying(key);
       p.addListener('playbackStatusUpdate', (st: any) => {
@@ -269,7 +271,7 @@ export default function PhrasesScreen() {
             testID="phrase-exchange"
             // The whole exchange as heard on the frequency: controller, then the pilot's readback (two voices)
             onPress={() => (phrase.atc && phrase.pilot
-              ? play('', phrase.facility, true, 'atc', apiService.getExchangeAudioUrl(phrase.atc, phrase.pilot, phrase.facility))
+              ? play('', phrase.facility, true, 'atc', apiService.getExchangeAudioUrl(phrase.atc, phrase.pilot, phrase.facility, voice))
               : play(phrase.atc || phrase.pilot, phrase.facility, true, 'atc'))}
           >
             {!!phrase.atc && (

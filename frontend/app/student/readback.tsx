@@ -8,6 +8,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import { useAppStore } from '../../src/store/appStore';
 import { apiService } from '../../src/utils/api';
+import { nextControllerVoice } from '../../src/utils/controllerVoice';
 import { P } from '../../src/utils/pathLevels';
 import { ReadbackMapData } from '../../src/components/ReadbackMap';
 import ReadbackMap3D from '../../src/components/ReadbackMap3D';
@@ -54,6 +55,7 @@ export default function ReadbackScreen() {
   const progress = useRef(new Animated.Value(0)).current;
   const timerBar = useRef(new Animated.Value(1)).current;
   const playerRef = useRef<AudioPlayer | null>(null);
+  const [voice] = useState(nextControllerVoice); // one controller voice for the whole practice
   const rafRef = useRef<any>(null);
   const answerStart = useRef(0);
   const savedRef = useRef(false);
@@ -125,7 +127,7 @@ export default function ReadbackScreen() {
       runTimer(() => (Date.now() - t0) / estimate);
     };
     try {
-      const p = createAudioPlayer({ uri: apiService.getPhraseAudioUrl(c.atc_spoken, c.facility, true) });
+      const p = createAudioPlayer({ uri: apiService.getPhraseAudioUrl(c.atc_spoken, c.facility, true, voice) });
       playerRef.current = p;
       p.addListener('playbackStatusUpdate', (st: any) => {
         if (st?.didJustFinish) finish();
