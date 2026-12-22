@@ -90,18 +90,18 @@ export default function PhrasesScreen() {
   const correct = mode === 'quiz' ? item?.correct ?? 0 : phrase?.correct ?? 0;
   const question = mode === 'quiz' ? item?.prompt : phrase?.question;
 
-  const play = (text: string, facility: string, radio: boolean, key: string) => {
-    if (!text) return;
+  const play = (text: string, facility: string, radio: boolean, key: string, uri?: string) => {
+    if (!text && !uri) return;
     try {
       playerRef.current?.remove();
-      const p = createAudioPlayer({ uri: apiService.getPhraseAudioUrl(text, facility, radio) });
+      const p = createAudioPlayer({ uri: uri || apiService.getPhraseAudioUrl(text, facility, radio) });
       playerRef.current = p;
       setPlaying(key);
       p.addListener('playbackStatusUpdate', (st: any) => {
         if (st?.didJustFinish) setPlaying((k) => (k === key ? null : k));
       });
       p.play();
-      setTimeout(() => setPlaying((k) => (k === key ? null : k)), 12000);
+      setTimeout(() => setPlaying((k) => (k === key ? null : k)), 15000);
     } catch {
       setPlaying(null);
     }
@@ -252,7 +252,7 @@ export default function PhrasesScreen() {
           <View style={styles.audioRow}>
             <TouchableOpacity style={styles.audioBtn} onPress={() => play(phrase.en, phrase.facility, true, 'main')}>
               {playing === 'main' ? <ActivityIndicator size="small" color={P.amberSoft} /> : <Ionicons name="radio" size={18} color={P.amberSoft} />}
-              <Text style={styles.audioText}>Escuchar con efecto de radio</Text>
+              <Text style={styles.audioText}>Escuchar como en la radio</Text>
             </TouchableOpacity>
             {reveal && (
               <TouchableOpacity style={styles.audioClear} onPress={() => play(phrase.en, phrase.facility, false, 'clear')}>
@@ -263,13 +263,21 @@ export default function PhrasesScreen() {
         </View>
 
         {reveal && (!!phrase.atc || !!phrase.pilot) && (
-          <View style={styles.exchange}>
+          <TouchableOpacity
+            style={styles.exchange}
+            activeOpacity={0.8}
+            testID="phrase-exchange"
+            // The whole exchange as heard on the frequency: controller, then the pilot's readback (two voices)
+            onPress={() => (phrase.atc && phrase.pilot
+              ? play('', phrase.facility, true, 'atc', apiService.getExchangeAudioUrl(phrase.atc, phrase.pilot, phrase.facility))
+              : play(phrase.atc || phrase.pilot, phrase.facility, true, 'atc'))}
+          >
             {!!phrase.atc && (
-              <TouchableOpacity style={styles.exLine} onPress={() => play(phrase.atc, phrase.facility, true, 'atc')}>
+              <View style={styles.exLine}>
                 <Text style={styles.exWho}>ATC</Text>
                 <Text style={styles.exText}>{phrase.atc}</Text>
                 {playing === 'atc' ? <ActivityIndicator size="small" color={P.muted} /> : <Ionicons name="play-circle-outline" size={18} color={P.muted} />}
-              </TouchableOpacity>
+              </View>
             )}
             {!!phrase.pilot && (
               <View style={styles.exLine}>
@@ -277,7 +285,7 @@ export default function PhrasesScreen() {
                 <Text style={styles.exText}>{phrase.pilot}</Text>
               </View>
             )}
-          </View>
+          </TouchableOpacity>
         )}
 
         {!!question && options.length > 0 && (

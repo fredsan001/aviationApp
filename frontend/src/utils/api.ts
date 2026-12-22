@@ -373,8 +373,12 @@ export const apiService = {
     });
     return response.data;
   },
+  // With radio: sounds like the ATC simulator (real controller pace); without radio: slow and clear
   getPhraseAudioUrl: (text: string, facility: string = 'ground', radio: boolean = true) =>
     `${API_URL}/api/path/phrase-audio?text=${encodeURIComponent(text)}&facility=${encodeURIComponent(facility)}&radio=${radio ? 1 : 0}`,
+  // Controller instruction + pilot readback, two radio transmissions (as in the simulator)
+  getExchangeAudioUrl: (atc: string, pilot: string, facility: string = 'ground') =>
+    `${API_URL}/api/path/exchange-audio?atc=${encodeURIComponent(atc)}&pilot=${encodeURIComponent(pilot)}&facility=${encodeURIComponent(facility)}`,
   getWrittenEval: async (sectionId: string) => {
     const response = await api.get(`/path-sections/${sectionId}/written-eval`);
     return response.data;
